@@ -1,169 +1,311 @@
+# EchoSight v2
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-</head>
-<body>
+[![EchoSight CI](https://github.com/Tanmoy4192/EchoSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Tanmoy4192/EchoSight/actions/workflows/ci.yml)
 
-<h1>EchoSight</h1>
+**A real-time assistive computer vision and multilingual audio guidance system — accessible from any phone browser or local webcam.**
 
-<p>
-EchoSight is a Python-based computer vision project that performs real-time scene analysis using a webcam.
-The system combines object detection, heuristic depth estimation, text recognition, and audio feedback
-to simulate how an assistive vision pipeline can be designed and coordinated.
-</p>
+EchoSight tells a visually impaired user **what** obstacle is in front of them, **where** it is (`left`, `ahead`, `right`), and **how close** it is (`very close`, `near`, `far`), spoken in their own language with on-demand text reading (OCR), scene description, voice commands, and haptic alerts.
 
-<h2>Project Objective</h2>
-<p>
-The objective of this project is to understand how multiple computer vision modules can be integrated
-into a single real-time application. The focus is on system-level design, decision logic,
-and managing competing outputs such as navigation alerts and OCR feedback.
-The project is intended for learning and demonstration purposes.
-</p>
+> [!IMPORTANT]
+> **Safety & Privacy Notice:** EchoSight is an assistive vision aid built for research and demonstration — it is **never** a replacement for a white cane, guide dog, or human caregiver. Video frames are processed strictly in memory and are **never saved to disk**.
 
-<h2>Key Features</h2>
-<ul>
-    <li>Live video capture using OpenCV</li>
-    <li>Real-time object detection using YOLO</li>
-    <li>Approximate depth estimation using bounding-box heuristics</li>
-    <li>Rule-based navigation and risk alerts</li>
-    <li>On-demand text recognition using Tesseract OCR</li>
-    <li>Spoken feedback using text-to-speech</li>
-</ul>
+---
 
-<h2>Project Structure</h2>
-<pre>
+## Table of Contents
+
+1. [Problem & Goal](#problem--goal)
+2. [Key Features](#key-features)
+3. [System Architecture & Pipeline](#system-architecture--pipeline)
+4. [Key Engineering Decisions](#key-engineering-decisions)
+5. [Quick Start & Public Demo Protection](#quick-start--public-demo-protection)
+6. [Phone Testing over HTTPS](#phone-testing-over-https)
+7. [API, WebSocket & Configuration Reference](#api-websocket--configuration-reference)
+8. [Benchmarks & Evaluation](#benchmarks--evaluation)
+9. [India-Specific Hazard Training Plan (`training/`)](#india-specific-hazard-training-plan-training)
+10. [Testing & CI](#testing--ci)
+11. [Repository Structure](#repository-structure)
+12. [Limitations](#limitations)
+13. [Author](#author)
+
+---
+
+## Problem & Goal
+
+Navigating indoor and outdoor spaces without sight requires timely, spatially grounded obstacle awareness without cognitive overload. Naive frame-by-frame object detectors suffer from three practical failures:
+- **Alert fatigue:** repeating the same stationary object every frame.
+- **Stale queue lag:** buffering frames faster than inference can run, causing delayed warnings.
+- **False alarms:** transient single-frame hallucinations or close-up hands/books misclassified as `person`.
+
+EchoSight v2 solves these with a **latest-frame-only WebSocket queue**, **geometric + N-frame temporal filtering**, **IoU object tracking**, **latency-aware calibrated distance thresholds**, and a **cooldown-gated scored priority engine** speaking through a **cached multilingual TTS pipeline**.
+
+---
+
+## Key Features
+
+- **Two Operating Modes Sharing One Core ([`app/pipeline.py`](app/pipeline.py)):**
+  - **Phone Web Mode ([`app/server.py`](app/server.py)):** FastAPI + WebSocket server streaming `480×360` JPEG frames from a mobile browser with a high-contrast, TalkBack/VoiceOver-friendly UI (`web/`).
+  - **Local Desktop Mode ([`main.py`](main.py)):** Runs on a local webcam or video file (`SPACE` for OCR, `D` to describe the scene, `Q` to quit).
+- **Multilingual Indian-Language Voice ([`audio/sarvam_tts.py`](audio/sarvam_tts.py), [`audio/messages.py`](audio/messages.py)):**
+  - Templated alerts in **English (`en-IN`)**, **Hindi (`hi-IN`)**, **Bengali (`bn-IN`)**, and **Tamil (`ta-IN`)** via Sarvam AI TTS (`bulbul:v3` default; `bulbul:v4-flash` supported via config).
+  - Persistent SHA-256 disk audio cache (`audio/cache/<lang>/`) for templated phrases, plus a daily API call cap and `public_demo_cache_only` mode.
+  - Automatic offline/cap fallback to the browser **Web Speech API (`speechSynthesis`)** in Web Mode and **`pyttsx3`** in Local Mode.
+- **Usability & Accessibility (`web/`):**
+  - **Voice Commands:** Speak `"read text"`, `"describe"`, `"find chair"`, `"hindi"`, `"bengali"`, `"tamil"`, or `"stop"` using Web Speech Recognition.
+  - **Haptic Vibration:** Uses `navigator.vibrate()` (`[180, 70, 180]` for urgent hazards, `[80]` for standard alerts) on supported mobile browsers.
+- **False-Detection Suppression ([`vision/filters.py`](vision/filters.py)):**
+  - Class-specific confidence thresholds (`person: 0.58`), minimum pixel dimensions/area ratio (`0.008`), aspect-ratio bounds (`person` height/width in `[0.85, 5.0]`), and N-frame consecutive confirmation (`confirmation_frames: 2`).
+- **IoU Tracking & Scored Priority Engine ([`vision/tracker.py`](vision/tracker.py), [`vision/decision.py`](vision/decision.py)):**
+  - Stable `track_id`s with bounding-box growth detection (`approaching` when `area_growth >= 1.12`).
+  - Speaks only the top-scoring item (`hazard_weight × closeness × approaching × in_path`) with `2.0s` global / `8.0s` per-object cooldowns and immediate interrupt for `very close` + `ahead` hazards.
+- **Latency-Aware Pinhole Distance ([`vision/depth.py`](vision/depth.py)):**
+  - Computes distance in metres (`d = real_height_m × focal_length_px / box_height_px`) with per-track smoothing.
+  - Alert threshold scales with walking speed (`1.3 m/s`) × `(measured_latency + reaction_time)` and shifts earlier by `0.7 m` for approaching objects.
+- **Public-Demo Cost & Abuse Protection ([`app/server.py`](app/server.py)):**
+  - Per-IP sliding-window rate limiting (`60 req/min`), `2 MB` upload cap on `/api/ocr` & `/api/describe`, daily Sarvam TTS cap (`250/day`), and `public_demo_cache_only` toggle.
+- **Live Telemetry Dashboard (`/metrics`):**
+  - Rolling FPS, dropped frames, per-stage latency breakdown, class counts, filter rejections, and daily TTS quota usage.
+
+---
+
+## System Architecture & Pipeline
+
+```mermaid
+flowchart LR
+    Phone["Phone Browser (480x360 JPEG, ~7 fps)"] -->|WS /ws/stream| Queue["Latest-Frame-Only Queue (maxsize=1, drop stale)"]
+    Webcam["Local Webcam / Video (main.py)"] --> Core
+    Queue --> Core["Shared Pipeline (app/pipeline.py)"]
+
+    subgraph Core
+        Det["ObjectDetector (YOLOv8n / YOLO26n / ONNX)"] --> Filt["DetectionFilter (conf, size, aspect ratio, N-frame)"]
+        Filt --> Trk["SimpleTracker (IoU IDs + approaching)"]
+        Trk --> Fus["Fusion (left / ahead / right)"]
+        Trk --> Dep["DepthEstimator (calibrated pinhole + latency-aware threshold)"]
+        Fus --> Dec["DecisionEngine (scored priority + cooldowns)"]
+        Dep --> Dec
+    end
+
+    Dec -->|Top Alert| Msg["Multilingual Templates (en-IN, hi-IN, bn-IN, ta-IN)"]
+    Msg --> Cache["Disk Audio Cache + Daily TTS Cap"]
+    Cache -->|Allowed & Miss| Sarvam["Sarvam AI TTS"]
+    Cache -->|Base64 Audio| Phone
+    Sarvam -->|Base64 Audio| Phone
+    Msg -->|Offline / Cache-Only / Cap| Fallback["Web Speech API / pyttsx3"]
+
+    Phone -->|On-Demand OCR / Describe| OCR["OCRReader (Upscale + CLAHE + Tesseract)"]
+    OCR --> Msg
+```
+
+---
+
+## Key Engineering Decisions
+
+| Decision | Why It Was Chosen |
+| --- | --- |
+| **Latest-frame-only queue** | For a mobility aid, reacting to a stale queued frame is unsafe; dropping older frames keeps end-to-end latency bounded. |
+| **Latency-aware alert distance** | At ~1.3 m/s walking pace, a fixed 1.5 m warning minus ~1 s system latency leaves too little time to stop. Alert distance is set from `walking_speed × (latency + reaction_time)` plus an extra `0.7 m` lead for approaching objects. |
+| **Aspect-ratio + N-frame confirmation** | Suppresses hands/books misclassified as `person` and 1-frame hallucinations without retraining COCO weights. |
+| **Per-track depth smoothing** | Prevents distant small objects (`bottle`) from polluting the smoothing buffer of close objects (`person`). |
+| **Daily TTS cap + cache-only mode** | Protects Sarvam API credits on public demo links by serving pre-cached WAV audio and falling back to browser SpeechSynthesis on misses. |
+| **Disconnect-safe WebSocket worker** | Prevents ASGI `RuntimeError` when a user closes the camera or navigates to `/metrics` mid-inference. |
+
+---
+
+## Quick Start & Public Demo Protection
+
+### 1. Install & Configure
+
+```bash
+git clone https://github.com/Tanmoy4192/EchoSight.git
+cd EchoSight
+pip install -r requirements.txt
+```
+
+Create `.env` (gitignored) for Sarvam AI TTS:
+
+```env
+SARVAM_API_KEY=your_sarvam_api_key_here
+```
+
+*(Optional)* Pre-warm the phrase cache so common alerts play with zero API latency:
+
+```bash
+python -m audio.sarvam_tts --prewarm en-IN hi-IN bn-IN
+```
+
+### 2. Run Web Mode
+
+```bash
+uvicorn app.server:app --host 0.0.0.0 --port 8000
+```
+
+When sharing a **public demo link**, enable cache-only mode so visitors cannot exhaust your Sarvam TTS credits:
+
+```bash
+# PowerShell
+$env:ECHOSIGHT_SERVER__PUBLIC_DEMO_CACHE_ONLY="true"
+uvicorn app.server:app --host 0.0.0.0 --port 8000
+```
+
+### 3. Run Local Desktop Mode & Docker
+
+```bash
+# Desktop webcam or video file
+python main.py --source 0
+
+# Docker
+docker build -t echosight:v2 .
+docker run --rm -p 8000:8000 --env-file .env echosight:v2
+```
+
+---
+
+## Phone Testing over HTTPS
+
+Mobile browsers block camera access (`getUserMedia`) on non-HTTPS LAN URLs (`http://192.168.x.x:8000`). To test on a phone:
+
+1. Start `uvicorn app.server:app --host 0.0.0.0 --port 8000`.
+2. Expose port `8000` over HTTPS (`cloudflared tunnel --url http://localhost:8000` or `ngrok http 8000`).
+3. Open the `https://...` URL on your phone and tap **Start Camera**.
+
+---
+
+## API, WebSocket & Configuration Reference
+
+| Endpoint / Protocol | Purpose |
+| --- | --- |
+| `GET /` & `GET /metrics` | Mobile web app and live telemetry dashboard |
+| `GET /api/health` | Active model, device, Sarvam key / cache-only status, daily TTS quota, OCR availability |
+| `GET /api/metrics` | Rolling FPS, dropped frames, stage latencies, class counts, filter rejections |
+| `POST /api/calibrate` | Computes calibrated `focal_length_px` from `{label, measured_distance_m, box_height_px}` |
+| `POST /api/ocr` & `POST /api/describe` | One-shot OCR and scene description (capped at `2 MB` upload, rate-limited per IP) |
+| `WS /ws/stream` | Latest-frame-only frame streaming + `set_language`, `find`, `ocr`, `describe` actions |
+
+All thresholds, class weights, depth parameters, rate limits, and TTS caps are configurable via [`config.yaml`](config.yaml) or `ECHOSIGHT_<SECTION>__<KEY>` env vars (defined in [`app/config.py`](app/config.py)).
+
+---
+
+## Benchmarks & Evaluation
+
+### 1. Real Hardware Model Benchmark (`YOLOv8n` vs `YOLO26n`, Measured Locally)
+
+Measured on this machine (`NVIDIA GeForce RTX 4050 Laptop GPU` and host `CPU`) at `imgsz=416` using [`benchmarks/run_benchmark.py`](benchmarks/run_benchmark.py) ([`benchmark_models.json`](benchmarks/results/benchmark_models.json), [`benchmark_cpu.json`](benchmarks/results/benchmark_cpu.json)):
+
+| Model | Device | Image Size | Mean Latency (ms) | p95 Latency (ms) | Throughput (FPS) |
+| --- | --- | --- | --- | --- | --- |
+| `yolov8n.pt` | CUDA (RTX 4050) | 416 | 14.95 | 26.52 | 66.89 |
+| `yolo26n.pt` | CUDA (RTX 4050) | 416 | 15.19 | 20.28 | 65.82 |
+| `yolov8n.pt` | CPU | 416 | 32.27 | 38.84 | 30.98 |
+| `yolo26n.pt` | CPU | 416 | 30.48 | 33.74 | 32.81 |
+
+### 2. Synthetic Logic Stress Test *(Not Real-World Accuracy)*
+
+Measured via [`benchmarks/run_benchmark.py`](benchmarks/run_benchmark.py) on a 180-frame (`18s` @ `10 fps`) **synthetic** sequence constructed to verify filtering, tracking, and cooldown logic (horizontal hand/book boxes, 1-frame flickers, and steady objects):
+
+| Configuration | Logic Latency (ms/frame) | Synthetic False Alarms / min | Synthetic Repeats / min |
+| --- | --- | --- | --- |
+| Baseline (unfiltered, stateless) | 0.003 | 90.0 | 426.7 |
+| + Filtering (aspect-ratio + N-frame confirm) | 0.006 | 0.0 *(15 aspect-ratio + 14 flicker rejections)* | — |
+| + Tracker & Scored Priority Engine | 0.026 | 0.0 | 0.0 *(3 unique alerts emitted)* |
+
+### 3. Real-World Field Measurements *(Pending Field Capture)*
+
+| Measurement | Status | How to Record |
+| --- | --- | --- |
+| 5-video benchmark (hallway, outdoor, crowd, low light, text) | Pending video capture | `python -m benchmarks.run_benchmark --models yolov8n.pt yolo26n.pt` |
+| Phone tape-measure depth error at 1, 2, 3, and 4 m | Pending phone calibration | `POST /api/calibrate` + `python -m benchmarks.calibrate_depth --input <file.json>` |
+| End-to-end phone camera-to-audio latency (Wi-Fi & tunnel) | Pending phone test | Live `/metrics` page + client timing |
+| Visually impaired user feedback (2–3 users) | Not yet user-tested | Document candid comments after testing |
+
+---
+
+## India-Specific Hazard Training Plan (`training/`)
+
+> [!NOTE]
+> The dataset splitter, training script, and evaluation scripts are implemented, **but no custom dataset has been collected or trained yet** — current detection uses pretrained COCO weights (`yolov8n.pt` / `yolo26n.pt`).
+
+[`training/data.yaml`](training/data.yaml) targets **5 focused, visually distinct classes**: `stairs`, `pothole`, `speed_breaker`, `auto_rickshaw`, and `cow`.
+
+1. **Location-Grouped Split (No Street Leakage):**
+   ```bash
+   python -m training.split_dataset --raw-images path/to/images --raw-labels path/to/labels --output training/dataset
+   ```
+2. **Fine-Tune & Export ONNX:**
+   ```bash
+   python -m training.train --weights yolo26n.pt --data training/data.yaml --epochs 60 --imgsz 416
+   ```
+3. **Evaluate Pretrained vs. Fine-Tuned (`mAP50` & Per-Class Recall):**
+   ```bash
+   python -m training.eval --pretrained yolo26n.pt --finetuned training/runs/echosight_hazards/weights/best.pt
+   ```
+
+---
+
+## Testing & CI
+
+```bash
+pytest -v
+```
+
+Automated tests in [`tests/`](tests/) cover spatial fusion, latency-aware & per-track depth, false-detection filters, IoU tracking, priority scoring & cooldowns, multilingual templates, Sarvam TTS caching/daily caps, FastAPI rate/size limits, WebSocket streaming, and zero-leakage dataset splitting, enforced via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+---
+
+## Repository Structure
+
+```
 EchoSight/
-│
-├── main.py                # Application entry point and control logic
+├── main.py                     # Local desktop mode (webcam / video file)
+├── config.yaml                 # Runtime thresholds, walking-speed depth, rate & TTS caps
+├── pyproject.toml              # Project metadata & pytest configuration
+├── requirements.txt            # Python dependencies
+├── Dockerfile                  # Production container (Python 3.10-slim + Tesseract)
+├── app/
+│   ├── config.py               # Pydantic settings + .env & YAML loader
+│   ├── logging_config.py       # Structured stdout logging
+│   ├── pipeline.py             # Shared vision, tracking, depth, priority, OCR, TTS & telemetry
+│   └── server.py               # FastAPI + WebSocket latest-frame server + rate/upload guards
 ├── audio/
-│   └── speaker.py         # Text-to-speech output
-│
+│   ├── messages.py             # Multilingual templates (en-IN, hi-IN, bn-IN, ta-IN)
+│   ├── sarvam_tts.py           # Sarvam AI TTS + disk phrase cache + daily cap + prewarm CLI
+│   └── speaker.py              # Offline pyttsx3 fallback for local mode
 ├── ocr/
-│   └── ocr_reader.py      # Printed text recognition using Tesseract
-│
+│   └── ocr_reader.py           # Upscaling + CLAHE preprocessing + Tesseract OCR
 ├── vision/
-│   ├── camera.py          # Webcam capture
-│   ├── detector.py        # YOLO-based object detection
-│   ├── depth.py           # Heuristic depth estimation
-│   ├── fusion.py          # Spatial fusion (left / center / right)
-│   ├── scene.py           # Scene description logic
-│   ├── navigation.py      # Navigation decision rules
-│   └── decision.py        # Priority-based object selection
-│
-└── __init__.py
-</pre>
+│   ├── camera.py               # Cross-platform webcam & video file capture
+│   ├── detector.py             # Model-agnostic YOLO loader (.pt / .onnx / OpenVINO)
+│   ├── filters.py              # Confidence, size, aspect-ratio & N-frame filters
+│   ├── tracker.py              # IoU multi-object tracker + approaching detector
+│   ├── depth.py                # Per-class pinhole depth + latency-aware thresholds
+│   ├── fusion.py               # Left / ahead / right zone classification
+│   ├── risk_fusion.py          # Directional risk scoring helper
+│   ├── navigation.py           # Center-path clearance advisor
+│   ├── scene.py                # Human-readable alert & full-scene phrasing
+│   └── decision.py             # Scored priority engine + cooldowns + emergency interrupt
+├── web/
+│   ├── index.html              # Accessible mobile UI (voice commands, OCR, describe, find)
+│   ├── metrics.html            # Live FPS & per-stage latency dashboard
+│   ├── app.js                  # Camera capture, WebSocket, haptics, speech & voice commands
+│   └── styles.css              # High-contrast accessible dark theme
+├── training/                   # 5-class data.yaml, location split, YOLO train & eval scripts
+├── benchmarks/                 # Logic, model & calibration scripts + saved JSON reports
+├── tests/                      # Automated pytest suite
+├── docs/                       # Architecture diagram
+└── .github/workflows/ci.yml    # Automated CI workflow
+```
 
-<h2>Technologies Used</h2>
-<ul>
-    <li>Python 3</li>
-    <li>OpenCV</li>
-    <li>YOLO (object detection)</li>
-    <li>Tesseract OCR (printed text recognition)</li>
-    <li>pyttsx3 (text-to-speech)</li>
-</ul>
+---
 
-<h2>System Logic and Design</h2>
+## Limitations
 
-<h3>Object Detection and Spatial Positioning</h3>
-<p>
-Each video frame is processed by YOLO to detect objects such as people and obstacles.
-Detected bounding boxes are spatially classified as left, center, or right based on
-their horizontal position in the frame. This spatial information is later used
-to generate navigation instructions.
-</p>
+- **Unverified Real-World Accuracy:** Current detection and logic benchmarks do not yet include held-out real-world street video recall or tape-measure distance error from a phone camera.
+- **Focal Length Calibration:** Default `focal_length_px: 360.0` is a 360p reference estimate; real phone lenses vary and must be calibrated via `POST /api/calibrate` before relying on metre estimates.
+- **Monocular Depth Constraints:** Pinhole bounding-box height degrades when objects are occluded, tilted, or vary from typical class heights.
+- **India-Hazard Model Pending:** Custom street hazards (`stairs`, `pothole`, `speed_breaker`, `auto_rickshaw`, `cow`) require collecting and training a dataset before they can be detected.
+- **Environmental & OCR Limits:** Low light, motion blur, and dense crowds degrade tracking; OCR requires reasonably steady framing and `tesseract-ocr`.
+- **No User Testing Yet:** Not yet tested with visually impaired users.
 
-<h3>Depth Estimation</h3>
-<p>
-Depth is estimated using a heuristic approach based on bounding box size.
-Larger bounding boxes are interpreted as closer objects, while smaller boxes
-are treated as farther away. This approximation does not rely on sensors
-and is intended to provide relative distance cues rather than exact measurements.
-</p>
+---
 
-<h3>Decision and Navigation Logic</h3>
-<p>
-Detected objects are filtered and prioritised using rule-based logic.
-Objects closer to the center of the frame and at shorter estimated distances
-are treated as higher risk. Navigation alerts are generated only when the
-detected scene changes, which prevents repeated speech for the same condition.
-</p>
+## Author
 
-<h3>Speech Priority Handling</h3>
-<p>
-The system distinguishes between continuous navigation states and event-driven actions.
-Navigation alerts are spoken only when the risk state changes.
-When OCR is triggered, navigation speech is temporarily suppressed to ensure
-clear and uninterrupted audio output.
-</p>
-
-<h3>OCR Workflow</h3>
-<p>
-Text recognition is performed on demand rather than continuously.
-When the user presses the SPACE key, the current video frame is captured
-and passed to Tesseract OCR. This design avoids unstable OCR output
-from live video and improves readability for printed text.
-The recognized text is then spoken using text-to-speech.
-</p>
-
-<h2>System Workflow</h2>
-<ol>
-    <li>Video frames are captured continuously from the webcam.</li>
-    <li>YOLO detects objects present in the scene.</li>
-    <li>Bounding-box heuristics estimate relative object distance.</li>
-    <li>Navigation rules evaluate risk and generate spoken alerts when needed.</li>
-    <li>The user presses SPACE to trigger OCR.</li>
-    <li>The current frame is captured and processed by Tesseract.</li>
-    <li>Recognized text is spoken, and navigation resumes afterward.</li>
-</ol>
-
-<h2>How to Run</h2>
-<ol>
-    <li>Install the required Python dependencies.</li>
-    <li>Install Tesseract OCR and add it to the system PATH.</li>
-    <li>Connect a webcam.</li>
-    <li>Run the application:
-        <pre><code>python main.py</code></pre>
-    </li>
-</ol>
-
-<h2>Demo</h2>
-<p>
-A short demonstration video showing real-time object detection, rule-based navigation alerts,
-and live OCR on printed text (triggered using the SPACE key) is available here:
-</p>
-<p>
-<a href="https://drive.google.com/file/d/13KHyXgGuLDqJiVFZ60mSzFhYdSkc4pbX/view?usp=sharing" target="_blank">Demo Video</a>
-</p>
-
-<h2>Limitations</h2>
-<ul>
-    <li>Depth estimation is heuristic and not sensor-based.</li>
-    <li>Navigation rules are manually defined and not learned.</li>
-    <li>OCR works best on clear printed text with stable lighting.</li>
-    <li>Hands or books may be detected as persons due to model limitations.</li>
-    <li>The system is designed for learning and demonstration, not deployment.</li>
-</ul>
-
-<h2>Learning Outcomes</h2>
-<ul>
-    <li>Designing real-time computer vision pipelines</li>
-    <li>Combining detection, depth heuristics, and rule-based logic</li>
-    <li>Handling competing audio outputs in continuous systems</li>
-    <li>Understanding practical OCR constraints in video streams</li>
-</ul>
-
-<h2>Author</h2>
-<p>
-Tanmoy Samanta
-</p>
-
-<h2>Note</h2>
-<p>
-This project was developed as a hands-on learning exercise to explore
-applied computer vision system design using Python.
-</p>
-
-</body>
-</html>
+**Tanmoy Samanta**

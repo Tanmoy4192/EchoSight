@@ -1,0 +1,10 @@
+[project]
+name = "echosight"
+version = "2.0.0"
+description = "Assistive computer vision and multilingual audio guidance system"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"

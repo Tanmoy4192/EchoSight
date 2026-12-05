@@ -1,0 +1,15 @@
+# EchoSight India-Specific Hazard Dataset Configuration (5 Focused Classes)
+# Keep train, val, and test splits separated by location/recording session
+# to prevent street-level data leakage.
+
+path: ./dataset
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: stairs
+  1: pothole
+  2: speed_breaker
+  3: auto_rickshaw
+  4: cow

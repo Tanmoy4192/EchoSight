@@ -1,26 +1,73 @@
+"""On-demand OCR reader using Tesseract with image preprocessing."""
+
+from typing import List, Optional
+
 import cv2
-import pytesseract
+import numpy as np
+
+from app.logging_config import get_logger
+
+logger = get_logger("ocr.reader")
+
+try:
+    import pytesseract
+except ImportError:  # pragma: no cover - optional in headless/minimal environments
+    pytesseract = None  # type: ignore[assignment]
+
 
 class OCRReader:
-    def __init__(self):
-        pass
+    """Extracts printed text from a captured frame using Tesseract OCR."""
 
-    def read(self, image):
-        # Convert to grayscale
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    def __init__(
+        self,
+        tesseract_cmd: Optional[str] = None,
+        oem: int = 3,
+        psm: int = 6,
+        upscale_min_width: int = 800,
+    ) -> None:
+        self.oem = oem
+        self.psm = psm
+        self.upscale_min_width = upscale_min_width
+        if pytesseract is not None and tesseract_cmd:
+            pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
-        # Increase contrast
-        gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
+    @property
+    def is_available(self) -> bool:
+        """Return True if pytesseract is importable."""
+        return pytesseract is not None
 
-        # Slight blur to remove noise
-        gray = cv2.GaussianBlur(gray, (3, 3), 0)
+    def preprocess(self, image: np.ndarray) -> np.ndarray:
+        """Enhance printed text contrast and resolution before OCR."""
+        if image is None or image.size == 0:
+            raise ValueError("Input image is empty.")
 
-        # Tesseract config:
-        # --psm 6 = assume a block of text
-        config = "--oem 3 --psm 6"
+        h, w = image.shape[:2]
+        if w < self.upscale_min_width and w > 0:
+            scale = self.upscale_min_width / float(w)
+            image = cv2.resize(
+                image,
+                (int(w * scale), int(h * scale)),
+                interpolation=cv2.INTER_CUBIC,
+            )
 
-        text = pytesseract.image_to_string(gray, config=config)
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        enhanced = clahe.apply(gray)
+        denoised = cv2.GaussianBlur(enhanced, (3, 3), 0)
+        return denoised
 
-        # Clean output
-        lines = [line.strip() for line in text.split("\n") if line.strip()]
-        return lines
+    def read(self, image: np.ndarray) -> List[str]:
+        """Run OCR on a BGR/grayscale image and return cleaned non-empty lines."""
+        if pytesseract is None:
+            logger.warning("pytesseract is not installed; OCR unavailable.")
+            return []
+
+        processed = self.preprocess(image)
+        config = f"--oem {self.oem} --psm {self.psm}"
+        try:
+            text = pytesseract.image_to_string(processed, config=config)
+        except Exception as exc:
+            logger.error("Tesseract OCR failed: %s", exc)
+            return []
+
+        return [line.strip() for line in text.split("\n") if line.strip()]

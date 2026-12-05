@@ -1,7 +1,14 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.env
 models/
 *.pt
+*.onnx
 *.pth
 .paddleocr/
+training/dataset/
+training/runs/
+audio/cache/

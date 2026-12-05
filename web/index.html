@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EchoSight v2 — Assistive Vision Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusDot" aria-hidden="true"></span>
+      <h1>EchoSight <small>v2</small></h1>
+    </div>
+    <nav class="top-actions">
+      <a class="pill-link" href="/metrics">Metrics</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <p class="safety-banner" role="note">
+      Assistive vision aid only — never a replacement for a white cane, guide, or caregiver. No video is stored.
+    </p>
+
+    <section class="viewport-card" aria-label="Camera View">
+      <div class="video-wrap">
+        <video id="cameraVideo" playsinline muted autoplay></video>
+        <canvas id="overlayCanvas"></canvas>
+        <div class="hud">
+          <span id="fpsBadge" class="badge">FPS: --</span>
+          <span id="latencyBadge" class="badge">Latency: -- ms</span>
+        </div>
+      </div>
+      <div class="alert-box" aria-live="assertive">
+        <span class="alert-label">Latest Alert</span>
+        <p id="alertText">Tap "Start Camera" to begin.</p>
+      </div>
+    </section>
+
+    <section class="controls" aria-label="Primary Controls">
+      <button id="toggleCameraBtn" class="btn btn-primary btn-xl" type="button" aria-pressed="false">
+        Start Camera
+      </button>
+
+      <div class="btn-row">
+        <button id="ocrBtn" class="btn btn-accent btn-lg" type="button" disabled aria-label="Read printed text using OCR">
+          Read Text (OCR)
+        </button>
+        <button id="describeBtn" class="btn btn-secondary btn-lg" type="button" disabled aria-label="Describe everything visible in front">
+          Describe Scene
+        </button>
+      </div>
+
+      <button id="voiceCmdBtn" class="btn btn-secondary btn-lg" type="button" aria-label="Voice command: say read text, describe, or find object">
+        Voice Command
+      </button>
+
+      <div class="field-group">
+        <label for="languageSelect">Voice Language</label>
+        <select id="languageSelect" aria-label="Voice Language">
+          <option value="en-IN">English (en-IN)</option>
+          <option value="hi-IN">हिन्दी — Hindi (hi-IN)</option>
+          <option value="bn-IN">বাংলা — Bengali (bn-IN)</option>
+          <option value="ta-IN">தமிழ் — Tamil (ta-IN)</option>
+        </select>
+      </div>
+
+      <div class="field-group find-group">
+        <label for="findInput">Find Object (optional)</label>
+        <div class="find-row">
+          <input id="findInput" type="text" placeholder="e.g. chair, bottle, person" autocomplete="off" />
+          <button id="findBtn" class="btn btn-secondary" type="button">Find</button>
+          <button id="clearFindBtn" class="btn btn-ghost" type="button">Clear</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <canvas id="captureCanvas" hidden></canvas>
+  <script src="/static/app.js"></script>
+</body>
+</html>

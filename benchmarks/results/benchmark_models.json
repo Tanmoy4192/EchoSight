@@ -1,0 +1,47 @@
+{
+  "logic_comparison": {
+    "baseline": {
+      "logic_ms_per_frame": 0.003,
+      "false_alarms_per_min": 90.0,
+      "repeated_announcements_per_min": 426.7
+    },
+    "filtered": {
+      "logic_ms_per_frame": 0.005,
+      "false_alarms_per_min": 0.0,
+      "rejected_counts": {
+        "confidence": 0,
+        "size": 0,
+        "aspect_ratio": 15,
+        "unconfirmed": 14
+      }
+    },
+    "tracker_and_priority": {
+      "logic_ms_per_frame": 0.026,
+      "false_alarms_per_min": 0.0,
+      "alerts_emitted": 3,
+      "repeated_announcements_per_min": 0.0
+    }
+  },
+  "model_benchmarks": [
+    {
+      "model": "yolov8n.pt",
+      "device": "cuda",
+      "imgsz": 416,
+      "frames": 60,
+      "mean_ms": 14.95,
+      "p95_ms": 26.52,
+      "fps": 66.89,
+      "status": "ok"
+    },
+    {
+      "model": "yolo26n.pt",
+      "device": "cuda",
+      "imgsz": 416,
+      "frames": 60,
+      "mean_ms": 15.19,
+      "p95_ms": 20.28,
+      "fps": 65.82,
+      "status": "ok"
+    }
+  ]
+}

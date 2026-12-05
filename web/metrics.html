@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EchoSight v2 — Live Metrics</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>EchoSight <small>Metrics</small></h1>
+    </div>
+    <nav class="top-actions">
+      <a class="pill-link" href="/">Back to App</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="metrics-grid">
+      <div class="metric-card">
+        <div class="label">Rolling FPS</div>
+        <div class="value" id="mFps">0.0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">Total Latency</div>
+        <div class="value" id="mTotalMs">0 ms</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">Frames Processed</div>
+        <div class="value" id="mFrames">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">Dropped Frames</div>
+        <div class="value" id="mDropped">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">Alerts Spoken</div>
+        <div class="value" id="mAlerts">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">Model / Device</div>
+        <div class="value" id="mDevice" style="font-size: 1rem;">--</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Per-Stage Latency Breakdown (avg ms)</h2>
+      <table>
+        <thead>
+          <tr><th>Stage</th><th>Avg (ms)</th></tr>
+        </thead>
+        <tbody id="latencyTable"></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Detections per Class &amp; Filter Rejections</h2>
+      <table>
+        <thead>
+          <tr><th>Class / Reason</th><th>Count</th></tr>
+        </thead>
+        <tbody id="classTable"></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Recent Alerts</h2>
+      <table>
+        <thead>
+          <tr><th>Text</th><th>TTS Source</th></tr>
+        </thead>
+        <tbody id="alertsTable"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    async function refresh() {
+      try {
+        const res = await fetch("/api/metrics");
+        const data = await res.json();
+
+        document.getElementById("mFps").textContent = (data.fps || 0).toFixed(1);
+        document.getElementById("mTotalMs").textContent = `${(data.avg_latency_ms?.total_ms || 0).toFixed(1)} ms`;
+        document.getElementById("mFrames").textContent = data.frames_processed || 0;
+        document.getElementById("mDropped").textContent = data.frames_dropped || 0;
+        document.getElementById("mAlerts").textContent = data.alerts_spoken || 0;
+        document.getElementById("mDevice").textContent = `${data.detector?.model_path || "?"} (${data.detector?.device || "?"})`;
+
+        const latBody = document.getElementById("latencyTable");
+        latBody.innerHTML = "";
+        for (const [k, v] of Object.entries(data.avg_latency_ms || {})) {
+          latBody.innerHTML += `<tr><td>${k}</td><td>${v.toFixed(2)} ms</td></tr>`;
+        }
+
+        const clsBody = document.getElementById("classTable");
+        clsBody.innerHTML = "";
+        for (const [k, v] of Object.entries(data.detections_per_class || {})) {
+          clsBody.innerHTML += `<tr><td>Detected: ${k}</td><td>${v}</td></tr>`;
+        }
+        for (const [k, v] of Object.entries(data.filtered_rejections || {})) {
+          clsBody.innerHTML += `<tr><td>Filtered (${k})</td><td>${v}</td></tr>`;
+        }
+
+        const alertBody = document.getElementById("alertsTable");
+        alertBody.innerHTML = "";
+        for (const a of data.recent_alerts || []) {
+          alertBody.innerHTML += `<tr><td>${a.text}</td><td>${a.tts_source}</td></tr>`;
+        }
+      } catch (err) {
+        console.error("Failed to fetch metrics:", err);
+      }
+    }
+    refresh();
+    setInterval(refresh, 1500);
+  </script>
+</body>
+</html>
