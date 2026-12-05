@@ -21,12 +21,13 @@
 
   let mediaStream = null;
   let ws = null;
+  let transportMode = "ws"; // "ws" or "http" fallback when proxies block WebSockets
   let sendTimer = null;
   let running = false;
   let inflight = false;
   let activeAudio = null;
 
-  const SEND_INTERVAL_MS = 140; // ~7 fps target
+  const SEND_INTERVAL_MS = 160; // ~6 fps target
   const CAPTURE_WIDTH = 480;
   const CAPTURE_HEIGHT = 360;
 
@@ -87,7 +88,6 @@
     const sx = overlayCanvas.width / frameSize.width;
     const sy = overlayCanvas.height / frameSize.height;
 
-    // Subtle zone guides
     overlayCtx.strokeStyle = "rgba(255, 255, 255, 0.18)";
     overlayCtx.lineWidth = 1;
     overlayCtx.beginPath();
@@ -118,51 +118,73 @@
     }
   }
 
-  function connectWebSocket() {
+  function handleServerMessage(msg) {
+    if (msg.type === "frame_result") {
+      drawOverlay(msg.detections, msg.frame_size);
+      if (msg.timings) {
+        latencyBadge.textContent = `Latency: ${Math.round(msg.timings.total_ms)} ms`;
+      }
+      fpsBadge.textContent = `FPS: ${msg.fps ? msg.fps.toFixed(1) : "--"}`;
+      if (msg.alert) {
+        playAlertAudio(msg.alert);
+      }
+    } else if (msg.type === "ocr_result" || msg.type === "scene_result") {
+      playAlertAudio(msg);
+    } else if (msg.type === "error") {
+      alertText.textContent = msg.message;
+    }
+  }
+
+  function startHttpFallback() {
+    if (!running) return;
+    transportMode = "http";
+    statusDot.classList.add("live");
+    inflight = false;
+    if (sendTimer) clearInterval(sendTimer);
+    sendTimer = setInterval(captureAndSendHttp, SEND_INTERVAL_MS);
+    alertText.textContent = "Scanning surroundings (HTTPS mode)...";
+  }
+
+  function connectTransport() {
+    transportMode = "ws";
+    let opened = false;
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${window.location.host}/ws/stream`);
 
     ws.onopen = () => {
+      opened = true;
       statusDot.classList.add("live");
       ws.send(JSON.stringify({ action: "set_language", language: langSelect.value }));
-      sendTimer = setInterval(captureAndSend, SEND_INTERVAL_MS);
+      if (sendTimer) clearInterval(sendTimer);
+      sendTimer = setInterval(captureAndSendWs, SEND_INTERVAL_MS);
     };
 
     ws.onmessage = (event) => {
       inflight = false;
-      const msg = JSON.parse(event.data);
-
-      if (msg.type === "frame_result") {
-        drawOverlay(msg.detections, msg.frame_size);
-        if (msg.timings) {
-          latencyBadge.textContent = `Latency: ${Math.round(msg.timings.total_ms)} ms`;
-        }
-        fpsBadge.textContent = `FPS: ${msg.fps ? msg.fps.toFixed(1) : "--"}`;
-        if (msg.alert) {
-          playAlertAudio(msg.alert);
-        }
-      } else if (msg.type === "ocr_result" || msg.type === "scene_result") {
-        playAlertAudio(msg);
-      } else if (msg.type === "error") {
-        alertText.textContent = msg.message;
-      }
+      handleServerMessage(JSON.parse(event.data));
     };
 
     ws.onerror = () => {
-      alertText.textContent = "WebSocket connection failed. Check server status.";
+      if (!opened && running) {
+        startHttpFallback();
+      }
     };
 
     ws.onclose = () => {
-      statusDot.classList.remove("live");
-      if (sendTimer) {
+      if (sendTimer && transportMode === "ws") {
         clearInterval(sendTimer);
         sendTimer = null;
       }
       inflight = false;
+      if (!opened && running) {
+        startHttpFallback();
+      } else if (transportMode === "ws") {
+        statusDot.classList.remove("live");
+      }
     };
   }
 
-  function captureAndSend() {
+  function captureAndSendWs() {
     if (!running || !ws || ws.readyState !== WebSocket.OPEN) return;
     if (inflight || video.readyState < 2) return;
 
@@ -179,6 +201,69 @@
         language: langSelect.value,
         find_target: findInput.value.trim() || null,
       })
+    );
+  }
+
+  function captureAndSendHttp() {
+    if (!running || transportMode !== "http") return;
+    if (inflight || video.readyState < 2) return;
+
+    captureCanvas.width = CAPTURE_WIDTH;
+    captureCanvas.height = CAPTURE_HEIGHT;
+    captureCtx.drawImage(video, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
+
+    inflight = true;
+    captureCanvas.toBlob(
+      async (blob) => {
+        if (!blob || !running) {
+          inflight = false;
+          return;
+        }
+        try {
+          const form = new FormData();
+          form.append("file", blob, "frame.jpg");
+          form.append("language", langSelect.value);
+          const target = findInput.value.trim();
+          if (target) form.append("find_target", target);
+
+          const res = await fetch("/api/frame", { method: "POST", body: form });
+          if (res.ok) {
+            const data = await res.json();
+            handleServerMessage(data);
+          }
+        } catch (err) {
+          console.warn("Frame upload error:", err);
+        } finally {
+          inflight = false;
+        }
+      },
+      "image/jpeg",
+      0.72
+    );
+  }
+
+  async function postImageAction(endpoint, width, height, quality) {
+    captureCanvas.width = width;
+    captureCanvas.height = height;
+    captureCtx.drawImage(video, 0, 0, width, height);
+    captureCanvas.toBlob(
+      async (blob) => {
+        if (!blob) return;
+        const form = new FormData();
+        form.append("file", blob, "capture.jpg");
+        form.append("language", langSelect.value);
+        try {
+          const res = await fetch(endpoint, { method: "POST", body: form });
+          if (res.ok) {
+            const data = await res.json();
+            handleServerMessage(data);
+          }
+        } catch (err) {
+          alertText.textContent = `Request failed: ${err.message}`;
+        }
+      },
+      "image/jpeg",
+      quality
     );
   }
 
@@ -203,7 +288,7 @@
       ocrBtn.disabled = false;
       describeBtn.disabled = false;
       alertText.textContent = "Scanning surroundings...";
-      connectWebSocket();
+      connectTransport();
     } catch (err) {
       alertText.textContent = `Camera error: ${err.message}`;
     }
@@ -240,21 +325,29 @@
   });
 
   ocrBtn.addEventListener("click", () => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    captureCanvas.width = video.videoWidth || 640;
-    captureCanvas.height = video.videoHeight || 480;
-    captureCtx.drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
-    const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.9);
-    ws.send(JSON.stringify({ action: "ocr", image: dataUrl, language: langSelect.value }));
+    if (!running) return;
+    if (transportMode === "ws" && ws && ws.readyState === WebSocket.OPEN) {
+      captureCanvas.width = video.videoWidth || 640;
+      captureCanvas.height = video.videoHeight || 480;
+      captureCtx.drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
+      const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.9);
+      ws.send(JSON.stringify({ action: "ocr", image: dataUrl, language: langSelect.value }));
+    } else {
+      postImageAction("/api/ocr", video.videoWidth || 640, video.videoHeight || 480, 0.9);
+    }
   });
 
   describeBtn.addEventListener("click", () => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    captureCanvas.width = CAPTURE_WIDTH;
-    captureCanvas.height = CAPTURE_HEIGHT;
-    captureCtx.drawImage(video, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
-    const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.8);
-    ws.send(JSON.stringify({ action: "describe", image: dataUrl, language: langSelect.value }));
+    if (!running) return;
+    if (transportMode === "ws" && ws && ws.readyState === WebSocket.OPEN) {
+      captureCanvas.width = CAPTURE_WIDTH;
+      captureCanvas.height = CAPTURE_HEIGHT;
+      captureCtx.drawImage(video, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
+      const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.8);
+      ws.send(JSON.stringify({ action: "describe", image: dataUrl, language: langSelect.value }));
+    } else {
+      postImageAction("/api/describe", CAPTURE_WIDTH, CAPTURE_HEIGHT, 0.8);
+    }
   });
 
   langSelect.addEventListener("change", () => {

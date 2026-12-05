@@ -73,6 +73,17 @@ def test_http_endpoints(tmp_path: Path):
     assert cal.status_code == 200
     assert abs(cal.json()["calibrated_focal_length_px"] - 360.0) < 0.1
 
+    img = np.zeros((360, 480, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", img)
+    assert ok
+    frame_resp = client.post(
+        "/api/frame",
+        files={"file": ("frame.jpg", buf.tobytes(), "image/jpeg")},
+        data={"language": "hi-IN"},
+    )
+    assert frame_resp.status_code == 200
+    assert frame_resp.json()["type"] == "frame_result"
+
 
 def test_upload_size_limit_and_rate_limit(tmp_path: Path):
     cfg = EchoSightSettings()

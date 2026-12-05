@@ -74,6 +74,7 @@ def create_app(
 
     state_holder: Dict[str, Optional[EchoSightPipeline]] = {"pipeline": pipeline}
     http_limiter = SlidingWindowRateLimiter(cfg.server.rate_limit_requests_per_min)
+    frame_limiter = SlidingWindowRateLimiter(max(120, cfg.server.max_fps * 60))
     ws_conn_limiter = SlidingWindowRateLimiter(max(10, cfg.server.rate_limit_requests_per_min // 2))
 
     def get_pipeline() -> EchoSightPipeline:
@@ -172,6 +173,31 @@ def create_app(
                 )
             chunks.append(chunk)
         return b"".join(chunks)
+
+    @app.post("/api/frame")
+    async def frame_endpoint(
+        request: Request,
+        file: UploadFile = File(...),
+        language: str = Form("en-IN"),
+        find_target: Optional[str] = Form(None),
+    ) -> JSONResponse:
+        if not frame_limiter.allow(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Frame rate limit exceeded")
+        data = await _read_bounded_upload(file)
+        pipe = get_pipeline()
+        t_dec0 = time.perf_counter()
+        frame = pipe.decode_jpeg(data)
+        decode_ms = (time.perf_counter() - t_dec0) * 1000.0
+        if frame is None:
+            return JSONResponse({"error": "Invalid image"}, status_code=400)
+        result = await asyncio.to_thread(
+            pipe.process_frame,
+            frame,
+            language,
+            find_target or None,
+            decode_ms,
+        )
+        return JSONResponse(result)
 
     @app.post("/api/ocr")
     async def ocr_endpoint(
