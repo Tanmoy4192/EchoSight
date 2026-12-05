@@ -2,7 +2,9 @@ FROM python:3.10-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
     MPLCONFIGDIR=/tmp/matplotlib \
+    YOLO_CONFIG_DIR=/tmp/ultralytics \
     ECHOSIGHT_DETECTOR__DEVICE=cpu \
     ECHOSIGHT_DETECTOR__MODEL_PATH=yolo26n.pt
 
@@ -25,9 +27,14 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir opencv-python-headless>=4.10.0
 
 # Pre-download nano weights so container startup is instant
-RUN python -c "from ultralytics import YOLO; YOLO('yolo26n.pt'); YOLO('yolov8n.pt')"
+RUN mkdir -p /tmp/matplotlib /tmp/ultralytics \
+    && python -c "from ultralytics import YOLO; YOLO('yolo26n.pt'); YOLO('yolov8n.pt')" \
+    && chmod -R 777 /tmp/matplotlib /tmp/ultralytics
 
 COPY . .
+
+# Ensure runtime audio cache is writable when platforms (e.g. HF Spaces) run as non-root uid 1000
+RUN mkdir -p /app/audio/cache && chmod -R 777 /app/audio/cache
 
 EXPOSE 8000 7860
 
