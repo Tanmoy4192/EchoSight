@@ -1,0 +1,37 @@
+{
+  "logic_comparison": {
+    "baseline": {
+      "logic_ms_per_frame": 0.003,
+      "false_alarms_per_min": 90.0,
+      "repeated_announcements_per_min": 426.7
+    },
+    "filtered": {
+      "logic_ms_per_frame": 0.005,
+      "false_alarms_per_min": 0.0,
+      "rejected_counts": {
+        "confidence": 0,
+        "size": 0,
+        "aspect_ratio": 15,
+        "unconfirmed": 14
+      }
+    },
+    "tracker_and_priority": {
+      "logic_ms_per_frame": 0.034,
+      "false_alarms_per_min": 0.0,
+      "alerts_emitted": 3,
+      "repeated_announcements_per_min": 0.0
+    }
+  },
+  "model_benchmarks": [
+    {
+      "model": "models/yolo26n.onnx",
+      "device": "cpu",
+      "imgsz": 416,
+      "frames": 40,
+      "mean_ms": 24.36,
+      "p95_ms": 27.22,
+      "fps": 41.04,
+      "status": "ok"
+    }
+  ]
+}

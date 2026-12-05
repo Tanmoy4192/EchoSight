@@ -9,7 +9,7 @@ camera:
   process_height: 360
 
 detector:
-  model_path: yolov8n.pt
+  model_path: models/yolo26n.onnx
   device: auto
   imgsz: 416
   default_confidence: 0.45

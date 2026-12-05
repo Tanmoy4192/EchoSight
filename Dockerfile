@@ -4,37 +4,26 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOME=/tmp \
     MPLCONFIGDIR=/tmp/matplotlib \
-    YOLO_CONFIG_DIR=/tmp/ultralytics \
     ECHOSIGHT_DETECTOR__DEVICE=cpu \
-    ECHOSIGHT_DETECTOR__MODEL_PATH=yolo26n.pt
+    ECHOSIGHT_DETECTOR__MODEL_PATH=models/yolo26n.onnx
 
 WORKDIR /app
 
-# System dependencies for OpenCV headless and Tesseract OCR
+# Minimal system libraries for headless OpenCV and Tesseract OCR
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
     libgl1 \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install CPU-only PyTorch wheels first so Ultralytics stays lean (~1.2 GB vs ~5 GB CUDA)
-RUN pip install --no-cache-dir \
-    torch torchvision --index-url https://download.pytorch.org/whl/cpu
-
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
-    && pip uninstall -y opencv-python || true \
-    && pip install --no-cache-dir opencv-python-headless>=4.10.0
-
-# Pre-download nano weights so container startup is instant
-RUN mkdir -p /tmp/matplotlib /tmp/ultralytics \
-    && python -c "from ultralytics import YOLO; YOLO('yolo26n.pt'); YOLO('yolov8n.pt')" \
-    && chmod -R 777 /tmp/matplotlib /tmp/ultralytics
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Ensure runtime audio cache is writable when platforms (e.g. HF Spaces) run as non-root uid 1000
-RUN mkdir -p /app/audio/cache && chmod -R 777 /app/audio/cache
+RUN python -c "from vision.detector import ensure_onnx_model; ensure_onnx_model('models/yolo26n.onnx')" \
+    && mkdir -p /app/audio/cache /tmp/matplotlib \
+    && chmod -R 777 /app/audio/cache /tmp/matplotlib
 
 EXPOSE 8000 7860
 

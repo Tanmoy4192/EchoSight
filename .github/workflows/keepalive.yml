@@ -1,0 +1,14 @@
+name: Keep Free Demo Warm
+
+on:
+  schedule:
+    - cron: "*/14 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    if: ${{ vars.ECHOSIGHT_HEALTH_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping EchoSight health endpoint
+        run: curl -fsSL "${{ vars.ECHOSIGHT_HEALTH_URL }}"

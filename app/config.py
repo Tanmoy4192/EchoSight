@@ -22,7 +22,7 @@ class CameraConfig(BaseModel):
 
 
 class DetectorConfig(BaseModel):
-    model_path: str = "yolov8n.pt"
+    model_path: str = "models/yolo26n.onnx"
     device: str = "auto"  # "auto", "cuda", "cpu"
     imgsz: int = 416
     default_confidence: float = 0.45

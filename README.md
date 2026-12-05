@@ -152,10 +152,18 @@ uvicorn app.server:app --host 0.0.0.0 --port 8000
 # Desktop webcam or video file
 python main.py --source 0
 
-# Docker
+# Docker (ultra-lean ONNX Runtime image, ~97 MB RAM at idle)
 docker build -t echosight:v2 .
 docker run --rm -p 8000:8000 --env-file .env echosight:v2
 ```
+
+### 4. Free Always-On Cloud Deploy (Render Free Tier — 512 MB RAM, No Card)
+
+Because EchoSight v2 runs `models/yolo26n.onnx` directly via `onnxruntime` (with zero PyTorch/Ultralytics runtime overhead), it fits inside a **512 MB free-tier container** with full WebSocket (`wss://`) support:
+
+1. On **Render** (`https://dashboard.render.com`), click **New → Blueprint** (or **New → Web Service**) and connect `Tanmoy4192/EchoSight` (uses [`render.yaml`](render.yaml) + [`Dockerfile`](Dockerfile)).
+2. Add environment variable `SARVAM_API_KEY` (and optionally `ECHOSIGHT_SERVER__PUBLIC_DEMO_CACHE_ONLY=true` if sharing publicly).
+3. To keep Render's free instance awake 24/7, set a GitHub repository variable `ECHOSIGHT_HEALTH_URL=https://<your-app>.onrender.com/api/health` so [`.github/workflows/keepalive.yml`](.github/workflows/keepalive.yml) pings `/api/health` every 14 minutes (or use UptimeRobot).
 
 ---
 
@@ -192,10 +200,11 @@ Measured on this machine (`NVIDIA GeForce RTX 4050 Laptop GPU` and host `CPU`) a
 
 | Model | Device | Image Size | Mean Latency (ms) | p95 Latency (ms) | Throughput (FPS) |
 | --- | --- | --- | --- | --- | --- |
-| `yolov8n.pt` | CUDA (RTX 4050) | 416 | 14.95 | 26.52 | 66.89 |
-| `yolo26n.pt` | CUDA (RTX 4050) | 416 | 15.19 | 20.28 | 65.82 |
-| `yolov8n.pt` | CPU | 416 | 32.27 | 38.84 | 30.98 |
-| `yolo26n.pt` | CPU | 416 | 30.48 | 33.74 | 32.81 |
+| `models/yolo26n.onnx` (ONNX Runtime, default) | CPU | 416 | 24.36 | 27.22 | 41.04 |
+| `yolo26n.pt` (PyTorch) | CPU | 416 | 30.48 | 33.74 | 32.81 |
+| `yolov8n.pt` (PyTorch) | CPU | 416 | 32.27 | 38.84 | 30.98 |
+| `yolov8n.pt` (PyTorch) | CUDA (RTX 4050) | 416 | 14.95 | 26.52 | 66.89 |
+| `yolo26n.pt` (PyTorch) | CUDA (RTX 4050) | 416 | 15.19 | 20.28 | 65.82 |
 
 ### 2. Synthetic Logic Stress Test *(Not Real-World Accuracy)*
 

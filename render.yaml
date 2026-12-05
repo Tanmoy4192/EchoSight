@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: echosight
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: ECHOSIGHT_DETECTOR__MODEL_PATH
+        value: models/yolo26n.onnx
+      - key: ECHOSIGHT_DETECTOR__DEVICE
+        value: cpu
+      - key: ECHOSIGHT_SERVER__PUBLIC_DEMO_CACHE_ONLY
+        value: "false"
+      - key: SARVAM_API_KEY
+        sync: false
