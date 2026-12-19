@@ -31,3 +31,13 @@ def test_fusion_invalid_inputs():
         Fusion(frame_width=0)
     with pytest.raises(ValueError):
         Fusion(frame_width=640, left_boundary_ratio=0.7, right_boundary_ratio=0.3)
+
+
+def test_fusion_hysteresis_prevents_boundary_oscillation():
+    fusion = Fusion(frame_width=100, left_boundary_ratio=0.35, right_boundary_ratio=0.65, hysteresis_ratio=0.04)
+    # First seen clearly on left (center 30)
+    assert fusion.get_position((25, 0, 35, 10), track_id=7) == "left"
+    # Small jitter across 35.0 to 36.5 stays 'left' within 4px hysteresis band
+    assert fusion.get_position((31, 0, 42, 10), track_id=7) == "left"
+    # Moving well into ahead (center 42) transitions to 'ahead'
+    assert fusion.get_position((37, 0, 47, 10), track_id=7) == "ahead"

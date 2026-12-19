@@ -12,3 +12,4 @@ models/
 training/dataset/
 training/runs/
 audio/cache/
+benchmarks/photos/

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EchoSight v2 — Live Metrics</title>
+  <title>EchoSight v3 — Live Metrics</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -42,6 +42,28 @@
         <div class="label">Model / Device</div>
         <div class="value" id="mDevice" style="font-size: 1rem;">--</div>
       </div>
+      <div class="metric-card">
+        <div class="label">Assist Calls Today</div>
+        <div class="value" id="mAssistCalls">0 / 100</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">FPS During Assist</div>
+        <div class="value" id="mAssistFps">0.0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">TTS Cache Hits / Misses</div>
+        <div class="value" id="mTtsCache" style="font-size: 1.1rem;">0 / 0</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>AI Voice Assistant (/api/assist)</h2>
+      <table>
+        <thead>
+          <tr><th>Metric</th><th>Value</th></tr>
+        </thead>
+        <tbody id="assistTable"></tbody>
+      </table>
     </section>
 
     <section class="panel">
@@ -87,6 +109,38 @@
         document.getElementById("mDropped").textContent = data.frames_dropped || 0;
         document.getElementById("mAlerts").textContent = data.alerts_spoken || 0;
         document.getElementById("mDevice").textContent = `${data.detector?.model_path || "?"} (${data.detector?.device || "?"})`;
+
+        const tts = data.tts || {};
+        document.getElementById("mTtsCache").textContent = `${tts.cache_hits || 0} / ${tts.cache_misses || 0} (${tts.cached_phrases || 0} files)`;
+
+        const assist = data.assist || {};
+        document.getElementById("mAssistCalls").textContent = `${assist.calls_today || 0} / ${assist.daily_cap_global || 0}`;
+        document.getElementById("mAssistFps").textContent = (assist.fps_during_assist || 0).toFixed(1);
+
+        const assistBody = document.getElementById("assistTable");
+        assistBody.innerHTML = "";
+        const appendAssistRow = (label, value) => {
+          const tr = document.createElement("tr");
+          const td1 = document.createElement("td");
+          const td2 = document.createElement("td");
+          td1.textContent = label;
+          td2.textContent = String(value);
+          tr.append(td1, td2);
+          assistBody.appendChild(tr);
+        };
+        appendAssistRow("Active Calls / Cap Rejections", `${assist.active_calls || 0} / ${assist.cap_rejections || 0}`);
+        appendAssistRow("Quota Remaining (Global / Per-IP Cap)", `${assist.quota_remaining_global ?? "--"} / ${assist.daily_cap_per_ip ?? "--"}`);
+        for (const [stage, ms] of Object.entries(assist.avg_latency_ms || {})) {
+          appendAssistRow(`assist_ms (${stage})`, `${Number(ms).toFixed(2)} ms`);
+        }
+        for (const [prov, count] of Object.entries(assist.provider_used || {})) {
+          appendAssistRow(`Provider Used (${prov})`, count);
+        }
+        for (const [prov, count] of Object.entries(assist.provider_failures || {})) {
+          appendAssistRow(`Provider Failures (${prov})`, count);
+        }
+        appendAssistRow("TTS Startup Cached Phrases", tts.cached_phrases_at_startup ?? 0);
+        appendAssistRow("Sarvam Daily API Calls", `${tts.daily_calls_used || 0} / ${tts.daily_api_cap || 0}`);
 
         const latBody = document.getElementById("latencyTable");
         latBody.innerHTML = "";

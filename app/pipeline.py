@@ -11,6 +11,7 @@ from app.config import EchoSightSettings, load_settings
 from app.logging_config import get_logger
 from audio.messages import (
     format_alert,
+    format_camera_dark,
     format_find_object,
     format_navigation,
     format_no_obstacles,
@@ -19,7 +20,7 @@ from audio.messages import (
 )
 from audio.sarvam_tts import SarvamTTSService
 from ocr.ocr_reader import OCRReader
-from vision.decision import DecisionEngine
+from vision.decision import DecisionEngine, normalize_walking_mode
 from vision.depth import DepthEstimator
 from vision.detector import ObjectDetector
 from vision.filters import DetectionFilter
@@ -121,6 +122,7 @@ class EchoSightPipeline:
         detector: Optional[Any] = None,
         tts: Optional[SarvamTTSService] = None,
         ocr_reader: Optional[OCRReader] = None,
+        metrics: Optional[MetricsStore] = None,
     ) -> None:
         self.settings = settings or load_settings()
         self.det_filter = DetectionFilter(
@@ -176,8 +178,15 @@ class EchoSightPipeline:
             global_cooldown_sec=self.settings.decision.global_cooldown_sec,
             per_object_cooldown_sec=self.settings.decision.per_object_cooldown_sec,
             emergency_cooldown_sec=self.settings.decision.emergency_cooldown_sec,
+            emergency_repeat_sec=self.settings.decision.emergency_repeat_sec,
+            emergency_max_m=self.settings.decision.emergency_max_m,
+            same_state_repeat_sec=self.settings.decision.same_state_repeat_sec,
+            signature_ttl_sec=self.settings.decision.signature_ttl_sec,
+            walking_mode=self.settings.decision.walking_mode,
         )
-        self.navigation = NavigationEngine()
+        self.navigation = NavigationEngine(
+            cooldown_sec=self.settings.decision.navigation_cooldown_sec,
+        )
         self.scene = SceneDescriber()
         self.ocr_reader = ocr_reader or OCRReader(
             tesseract_cmd=self.settings.ocr.tesseract_cmd,
@@ -197,9 +206,24 @@ class EchoSightPipeline:
             enable_pyttsx3_fallback=self.settings.audio.enable_pyttsx3_fallback,
             pyttsx3_rate=self.settings.audio.pyttsx3_rate,
         )
-        self.metrics = MetricsStore()
+        self.metrics = metrics or MetricsStore()
         self._last_nav_action: Optional[str] = None
         self._nav_pause_until: float = 0.0
+        self._last_speech_at: float = 0.0
+        self._last_find_target: Optional[str] = None
+        self._last_find_key: Optional[str] = None
+        self._last_find_at: float = 0.0
+        self._last_dark_alert_at: float = 0.0
+
+    def clone_for_session(self) -> "EchoSightPipeline":
+        """Create a lightweight per-client pipeline sharing heavy detector/OCR/TTS/metrics."""
+        return EchoSightPipeline(
+            settings=self.settings,
+            detector=self.detector,
+            tts=self.tts,
+            ocr_reader=self.ocr_reader,
+            metrics=self.metrics,
+        )
 
     def _ensure_geometry(self, width: int, height: int) -> None:
         if self.fusion.frame_width != width:
@@ -237,10 +261,12 @@ class EchoSightPipeline:
         find_target: Optional[str] = None,
         decode_ms: float = 0.0,
         now: Optional[float] = None,
+        mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Run detection, tracking, depth/fusion, priority decision, and TTS on one frame."""
         t_start = time.perf_counter()
         lang = normalize_language(language)
+        active_mode = normalize_walking_mode(mode or self.settings.decision.walking_mode)
         current_time = time.monotonic() if now is None else now
 
         proc_w = self.settings.camera.process_width
@@ -272,12 +298,13 @@ class EchoSightPipeline:
             bbox = det["bbox"]
             tid = det.get("track_id")
             item = dict(det)
-            item["position"] = self.fusion.get_position(bbox)
+            item["position"] = self.fusion.get_position(bbox, track_id=tid)
             item["distance_m"] = self.depth.estimate_meters(bbox, item["label"], track_id=tid)
             item["distance"] = self.depth.bucket_from_meters(
                 item["distance_m"],
                 approaching=bool(item.get("approaching", False)),
                 measured_latency_sec=measured_latency_sec,
+                track_id=tid,
             )
             item["score"] = self.decision.score_detection(item)
             enriched.append(item)
@@ -292,16 +319,46 @@ class EchoSightPipeline:
                 matches = [d for d in enriched if target_norm in str(d["label"]).lower()]
                 if matches:
                     top_match = max(matches, key=lambda d: d["score"])
-                    alert_text = format_find_object(
-                        top_match["label"],
-                        top_match["position"],
-                        top_match["distance"],
-                        found=True,
-                        language=lang,
+                    find_key = (
+                        f"{target_norm}:{top_match['label']}:"
+                        f"{top_match['position']}:{top_match['distance']}"
                     )
-                    alert_type = "find"
-            if alert_text is None:
-                selected = self.decision.select_for_speech(enriched, now=current_time)
+                    is_new_target = target_norm != self._last_find_target
+                    is_changed_state = find_key != self._last_find_key
+                    since_find = current_time - self._last_find_at
+                    since_speech = current_time - self._last_speech_at
+                    allow_find = (
+                        (is_new_target and since_find >= 1.5)
+                        or (is_changed_state and since_speech >= 2.0)
+                        or (
+                            since_find >= self.settings.decision.find_cooldown_sec
+                            and since_speech >= self.settings.decision.global_cooldown_sec
+                        )
+                    )
+                    if allow_find:
+                        alert_text = format_find_object(
+                            top_match["label"],
+                            top_match["position"],
+                            top_match["distance"],
+                            found=True,
+                            language=lang,
+                        )
+                        alert_type = "find"
+                        self._last_find_target = target_norm
+                        self._last_find_key = find_key
+                        self._last_find_at = current_time
+                        self._last_speech_at = current_time
+                        self.decision._last_global_spoken_at = current_time
+            else:
+                self._last_find_target = None
+                self._last_find_key = None
+
+            if alert_text is None and active_mode != "quiet":
+                selected = self.decision.select_for_speech(
+                    enriched,
+                    now=current_time,
+                    mode=active_mode,
+                )
                 if selected is not None:
                     emergency = bool(selected.get("emergency", False))
                     alert_text = format_alert(
@@ -312,14 +369,27 @@ class EchoSightPipeline:
                         emergency=emergency,
                     )
                     alert_type = "emergency" if emergency else "hazard"
-                else:
-                    nav_action = self.navigation.decide(enriched)
-                    if nav_action and nav_action != self._last_nav_action:
+                    self._last_speech_at = current_time
+                elif (current_time - self._last_speech_at) >= self.settings.decision.global_cooldown_sec:
+                    nav_action = self.navigation.decide_for_speech(
+                        enriched,
+                        now=current_time,
+                        mode=active_mode,
+                    )
+                    if nav_action:
                         alert_text = format_navigation(nav_action, language=lang)
                         self._last_nav_action = nav_action
                         alert_type = "navigation"
-                    elif not nav_action:
-                        self._last_nav_action = None
+                        self._last_speech_at = current_time
+                        self.decision._last_global_spoken_at = current_time
+                    elif not enriched and float(resized.mean()) < 10.0:
+                        if (current_time - self._last_dark_alert_at) >= 15.0 and (
+                            current_time - self._last_speech_at
+                        ) >= self.settings.decision.global_cooldown_sec:
+                            alert_text = format_camera_dark(lang)
+                            alert_type = "system"
+                            self._last_dark_alert_at = current_time
+                            self._last_speech_at = current_time
 
         logic_ms = (time.perf_counter() - t_log0) * 1000.0
 
@@ -432,6 +502,8 @@ class EchoSightPipeline:
             "has_sarvam_api": self.tts.has_remote_tts,
             "cache_only": self.tts.cache_only,
             "model": self.tts.model,
+            "cached_phrases": self.tts.count_cached_phrases(),
+            "cached_phrases_at_startup": self.tts.cached_phrases_at_startup,
             "cache_hits": self.tts.cache_hits,
             "cache_misses": self.tts.cache_misses,
             "api_calls": self.tts.api_calls,

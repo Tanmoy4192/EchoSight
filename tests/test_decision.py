@@ -58,3 +58,48 @@ def test_tracker_assigns_stable_ids_and_detects_approaching():
     assert len(set(ids)) == 1
     assert last_out[0]["approaching"] is True
     assert last_out[0]["area_growth"] > 1.15
+
+
+def test_stationary_emergency_backoff_clutter_and_track_churn():
+    engine = DecisionEngine(
+        global_cooldown_sec=3.0,
+        per_object_cooldown_sec=12.0,
+        emergency_cooldown_sec=1.5,
+        emergency_repeat_sec=6.0,
+        emergency_max_m=1.6,
+        same_state_repeat_sec=18.0,
+        signature_ttl_sec=4.0,
+    )
+
+    # Tabletop clutter must never trigger automatic walking alerts
+    clutter = [
+        {"track_id": 10, "label": "cell phone", "position": "ahead", "distance": "very close", "distance_m": 0.6, "approaching": False},
+        {"track_id": 11, "label": "laptop", "position": "ahead", "distance": "very close", "distance_m": 0.8, "approaching": False},
+    ]
+    assert engine.select_for_speech(clutter, now=1.0) is None
+
+    # Stationary emergency chair over 15s (30 frames @ 0.5s) should back off, not loop every 1.2s
+    chair_emg = [
+        {"track_id": 1, "label": "chair", "position": "ahead", "distance": "very close", "distance_m": 1.2, "approaching": False}
+    ]
+    emitted_times = []
+    for step in range(30):
+        t = 10.0 + step * 0.5
+        # Simulate a 1-frame detector miss at step 4 and track_id churn (1 -> 2) at step 6
+        if step == 4:
+            res = engine.select_for_speech([], now=t)
+        else:
+            item = dict(chair_emg[0])
+            if step >= 6:
+                item["track_id"] = 2
+            res = engine.select_for_speech([item], now=t)
+        if res is not None:
+            emitted_times.append(t)
+
+    assert len(emitted_times) <= 3
+    assert emitted_times[0] == 10.0
+    assert emitted_times[1] - emitted_times[0] >= 6.0
+
+    # Quiet and outdoor mode filtering
+    assert engine.select_for_speech(chair_emg, now=40.0, mode="quiet") is None
+    assert engine.select_for_speech(chair_emg, now=41.0, mode="outdoor") is None

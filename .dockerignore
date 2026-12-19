@@ -6,6 +6,8 @@ __pycache__/
 .git/
 training/dataset/
 training/runs/
+benchmarks/photos/
+benchmarks/videos/
 *.pt
 *.onnx
 *.pth

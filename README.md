@@ -1,13 +1,13 @@
-# EchoSight v2
+# EchoSight v3
 
 [![EchoSight CI](https://github.com/Tanmoy4192/EchoSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Tanmoy4192/EchoSight/actions/workflows/ci.yml)
 
-**A real-time assistive computer vision and multilingual audio guidance system — accessible from any phone browser or local webcam.**
+**A real-time assistive computer vision, multilingual audio guidance, and free-tier AI voice assistant system — accessible from any phone browser or local webcam.**
 
-EchoSight tells a visually impaired user **what** obstacle is in front of them, **where** it is (`left`, `ahead`, `right`), and **how close** it is (`very close`, `near`, `far`), spoken in their own language with on-demand text reading (OCR), scene description, voice commands, and haptic alerts.
+EchoSight tells a visually impaired user **what** obstacle is in front of them, **where** it is (`left`, `ahead`, `right`), and **how close** it is (`very close`, `near`, `far`), spoken in their own language with on-demand **Ask Echo** AI Q&A (`en-IN` and `hi-IN`), text reading (OCR), scene description, voice commands, and haptic alerts.
 
 > [!IMPORTANT]
-> **Safety & Privacy Notice:** EchoSight is an assistive vision aid built for research and demonstration — it is **never** a replacement for a white cane, guide dog, or human caregiver. Video frames are processed strictly in memory and are **never saved to disk**.
+> **Safety & Privacy Notice:** EchoSight is an assistive vision aid built for research and demonstration — it is **never** a replacement for a white cane, guide dog, or human caregiver. Camera frames are processed strictly in memory and are **never saved to disk or logged**. When you use **Ask Echo**, you are shown an explicit consent notice before your first question: one still photo and your spoken question are sent to a third-party AI provider (free-tier providers such as Google AI Studio / OpenRouter / Cloudflare may use submitted data to improve their products).
 
 ---
 
@@ -49,6 +49,12 @@ EchoSight v2 solves these with a **latest-frame-only WebSocket queue**, **geomet
   - Templated alerts in **English (`en-IN`)**, **Hindi (`hi-IN`)**, **Bengali (`bn-IN`)**, and **Tamil (`ta-IN`)** via Sarvam AI TTS (`bulbul:v3` default; `bulbul:v4-flash` supported via config).
   - Persistent SHA-256 disk audio cache (`audio/cache/<lang>/`) for templated phrases, plus a daily API call cap and `public_demo_cache_only` mode.
   - Automatic offline/cap fallback to the browser **Web Speech API (`speechSynthesis`)** in Web Mode and **`pyttsx3`** in Local Mode.
+- **Ask Echo AI Voice Assistant (`POST /api/assist`, `web/assist.js`, `app/assist.py`):**
+  - Tap **Ask Echo** and ask a question in **English (`en-IN`)** or **Hindi (`hi-IN`, Devanagari)** about a product label, medicine label, surroundings, or nearby hazards.
+  - Captures a fresh high-resolution still (up to `1280 px` on the long side, JPEG) and sends it with sanitized nearby detections to a **100% free-tier vision AI chain**: **Google Gemini** (`GEMINI_API_KEY`) → **OpenRouter free** (`OPENROUTER_API_KEY`) → optional **Cloudflare Workers AI** (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`).
+  - **Always Interruptible:** Big **Stop Echo** button, tap anywhere while speaking, spoken `"stop"` / `"ruko"` / `"band karo"`, asking a new question, or any urgent hazard alert immediately stops speech and cancels the in-flight request.
+  - **Safety Output Guard:** Never says an area is `"safe"`, `"clear"`, or `"no danger"`; strips markdown; handles `RETAKE:` blur/dark prompts; warns users to consult a pharmacist/trusted person for medicines; treats text in photos and detections as untrusted data.
+  - **Browser Speech by Default:** Assistant answers are read aloud via browser `speechSynthesis` at zero cost (optional Sarvam TTS behind `assist.use_sarvam_for_answers: false` under the daily TTS cap).
 - **Usability & Accessibility (`web/`):**
   - **Voice Commands:** Speak `"read text"`, `"describe"`, `"find chair"`, `"hindi"`, `"bengali"`, `"tamil"`, or `"stop"` using Web Speech Recognition.
   - **Haptic Vibration:** Uses `navigator.vibrate()` (`[180, 70, 180]` for urgent hazards, `[80]` for standard alerts) on supported mobile browsers.
@@ -120,10 +126,19 @@ cd EchoSight
 pip install -r requirements.txt
 ```
 
-Create `.env` (gitignored) for Sarvam AI TTS:
+Create `.env` (gitignored) for Sarvam AI TTS and free-tier AI assistant providers (keys live only on the server):
 
 ```env
+# Optional: Sarvam AI TTS for cached alert phrases
 SARVAM_API_KEY=your_sarvam_api_key_here
+
+# Primary free-tier vision AI (Google AI Studio)
+GEMINI_API_KEY=your_gemini_api_key_here
+
+# Optional free fallbacks
+OPENROUTER_API_KEY=your_openrouter_api_key_here
+CLOUDFLARE_API_TOKEN=your_cloudflare_api_token_here
+CLOUDFLARE_ACCOUNT_ID=your_cloudflare_account_id_here
 ```
 
 *(Optional)* Pre-warm the phrase cache so common alerts play with zero API latency:
@@ -162,8 +177,13 @@ docker run --rm -p 8000:8000 --env-file .env echosight:v2
 Because EchoSight v2 runs `models/yolo26n.onnx` directly via `onnxruntime` (with zero PyTorch/Ultralytics runtime overhead), it fits inside a **512 MB free-tier container** with full WebSocket (`wss://`) support:
 
 1. On **Render** (`https://dashboard.render.com`), click **New → Blueprint** (or **New → Web Service**) and connect `Tanmoy4192/EchoSight` (uses [`render.yaml`](render.yaml) + [`Dockerfile`](Dockerfile)).
-2. Add environment variable `SARVAM_API_KEY` (and optionally `ECHOSIGHT_SERVER__PUBLIC_DEMO_CACHE_ONLY=true` if sharing publicly).
-3. To keep Render's free instance awake 24/7, set a GitHub repository variable `ECHOSIGHT_HEALTH_URL=https://<your-app>.onrender.com/api/health` so [`.github/workflows/keepalive.yml`](.github/workflows/keepalive.yml) pings `/api/health` every 14 minutes (or use UptimeRobot).
+2. Set environment variables in the Render dashboard (values never go in git):
+   - `GEMINI_API_KEY` (primary free vision model via Google AI Studio)
+   - `OPENROUTER_API_KEY` (optional free fallback)
+   - `CLOUDFLARE_API_TOKEN` & `CLOUDFLARE_ACCOUNT_ID` (optional fallback when `ECHOSIGHT_ASSIST__CLOUDFLARE_ENABLED=true`)
+   - `SARVAM_API_KEY` (and optionally `ECHOSIGHT_SERVER__PUBLIC_DEMO_CACHE_ONLY=true` if sharing publicly)
+   - `ECHOSIGHT_ASSIST__DAILY_CAP_GLOBAL=100` and `ECHOSIGHT_ASSIST__DAILY_CAP_PER_IP=10` (defaults in `config.yaml`)
+3. To keep Render's free instance awake 24/7, set a GitHub repository variable `ECHOSIGHT_HEALTH_URL=https://<your-app>.onrender.com/api/health` so [`.github/workflows/keepalive.yml`](.github/workflows/keepalive.yml) pings `/api/health` every 14 minutes (or use UptimeRobot). Note that Render free containers still have ~1 minute cold start after idle sleep and an ephemeral filesystem (see [`MEASURE.md`](MEASURE.md) for pre-warming and committing cached alert audio).
 
 ---
 
@@ -186,6 +206,7 @@ Mobile browsers block camera access (`getUserMedia`) on non-HTTPS LAN URLs (`htt
 | `GET /api/metrics` | Rolling FPS, dropped frames, stage latencies, class counts, filter rejections |
 | `POST /api/calibrate` | Computes calibrated `focal_length_px` from `{label, measured_distance_m, box_height_px}` |
 | `POST /api/ocr` & `POST /api/describe` | One-shot OCR and scene description (capped at `2 MB` upload, rate-limited per IP) |
+| `POST /api/assist` | AI voice assistant Q&A (`image`, `question`, `language` `en-IN`/`hi-IN`, `question_id`, sanitized `detections`), concurrency-capped (`max_concurrent: 2`) and daily-capped (`100/day` global, `10/day` per IP) |
 | `WS /ws/stream` | Latest-frame-only frame streaming + `set_language`, `find`, `ocr`, `describe` actions |
 
 All thresholds, class weights, depth parameters, rate limits, and TTS caps are configurable via [`config.yaml`](config.yaml) or `ECHOSIGHT_<SECTION>__<KEY>` env vars (defined in [`app/config.py`](app/config.py)).
@@ -224,6 +245,8 @@ Measured via [`benchmarks/run_benchmark.py`](benchmarks/run_benchmark.py) on a 1
 | Phone tape-measure depth error at 1, 2, 3, and 4 m | Pending phone calibration | `POST /api/calibrate` + `python -m benchmarks.calibrate_depth --input <file.json>` |
 | End-to-end phone camera-to-audio latency (Wi-Fi & tunnel) | Pending phone test | Live `/metrics` page + client timing |
 | Visually impaired user feedback (2–3 users) | Not yet user-tested | Document candid comments after testing |
+| AI assistant 30+ real-photo evaluation (`en-IN` & `hi-IN`) | Pending local real photos (`5` synthetic mock dry-run cases verified) | `python -m benchmarks.assist_eval --cases <your_cases.json>` |
+| Render `/metrics` baseline vs. during assistant call | Pending Render capture | Follow [`MEASURE.md`](MEASURE.md) |
 
 ---
 
@@ -269,10 +292,12 @@ EchoSight/
 ├── requirements.txt            # Python dependencies
 ├── Dockerfile                  # Production container (Python 3.10-slim + Tesseract)
 ├── app/
+│   ├── assist.py               # AI voice assistant orchestration, quota, output guard & metrics
 │   ├── config.py               # Pydantic settings + .env & YAML loader
 │   ├── logging_config.py       # Structured stdout logging
 │   ├── pipeline.py             # Shared vision, tracking, depth, priority, OCR, TTS & telemetry
-│   └── server.py               # FastAPI + WebSocket latest-frame server + rate/upload guards
+│   ├── providers/              # Free vision AI providers (Gemini, OpenRouter, Cloudflare, Mock)
+│   └── server.py               # FastAPI + WebSocket server, /api/assist, rate/upload guards
 ├── audio/
 │   ├── messages.py             # Multilingual templates (en-IN, hi-IN, bn-IN, ta-IN)
 │   ├── sarvam_tts.py           # Sarvam AI TTS + disk phrase cache + daily cap + prewarm CLI
@@ -291,12 +316,15 @@ EchoSight/
 │   ├── scene.py                # Human-readable alert & full-scene phrasing
 │   └── decision.py             # Scored priority engine + cooldowns + emergency interrupt
 ├── web/
-│   ├── index.html              # Accessible mobile UI (voice commands, OCR, describe, find)
-│   ├── metrics.html            # Live FPS & per-stage latency dashboard
+│   ├── index.html              # Accessible mobile UI (Ask Echo, Stop, consent modal, OCR, describe)
+│   ├── metrics.html            # Live FPS, stage latency & AI assistant dashboard
 │   ├── app.js                  # Camera capture, WebSocket, haptics, speech & voice commands
+│   ├── assist.js               # Ask Echo state machine, question IDs, consent & interruptions
+│   ├── capture.js              # High-res still capture (max 1280px JPEG)
+│   ├── speech.js               # Web Speech Recognition & Synthesis wrappers + earcons
 │   └── styles.css              # High-contrast accessible dark theme
 ├── training/                   # 5-class data.yaml, location split, YOLO train & eval scripts
-├── benchmarks/                 # Logic, model & calibration scripts + saved JSON reports
+├── benchmarks/                 # Logic, model, calibration & assist_eval scripts + reports
 ├── tests/                      # Automated pytest suite
 ├── docs/                       # Architecture diagram
 └── .github/workflows/ci.yml    # Automated CI workflow
@@ -312,6 +340,8 @@ EchoSight/
 - **India-Hazard Model Pending:** Custom street hazards (`stairs`, `pothole`, `speed_breaker`, `auto_rickshaw`, `cow`) require collecting and training a dataset before they can be detected.
 - **Environmental & OCR Limits:** Low light, motion blur, and dense crowds degrade tracking; OCR requires reasonably steady framing and `tesseract-ocr`.
 - **No User Testing Yet:** Not yet tested with visually impaired users.
+- **Browser Speech Differences:** `SpeechRecognition` and `hi-IN` `speechSynthesis` voices depend on phone browser/OS support (Android Chrome has full Web Speech support; some browsers lack Hindi TTS voices or voice input, in which case Ask Echo falls back to a text input box and notifies the user once).
+- **Free-Tier Quotas & Latency:** Free vision APIs enforce RPM/RPD caps and may use submitted prompts/images for product improvement; when all providers are exhausted or rate-limited, Ask Echo speaks a busy message while local hazard detection continues unaffected.
 
 ---
 

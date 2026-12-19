@@ -12,5 +12,15 @@ services:
         value: cpu
       - key: ECHOSIGHT_SERVER__PUBLIC_DEMO_CACHE_ONLY
         value: "false"
+      - key: ECHOSIGHT_ASSIST__ENABLED
+        value: "true"
       - key: SARVAM_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
         sync: false

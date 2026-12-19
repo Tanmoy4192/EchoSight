@@ -106,17 +106,24 @@ class DepthConfig(BaseModel):
 
 class TrackerConfig(BaseModel):
     iou_threshold: float = 0.25
-    max_misses: int = 4
+    max_misses: int = 8
     history_length: int = 6
     approaching_growth_threshold: float = 1.12
 
 
 class DecisionConfig(BaseModel):
-    global_cooldown_sec: float = 2.0
-    per_object_cooldown_sec: float = 8.0
-    emergency_cooldown_sec: float = 1.2
+    global_cooldown_sec: float = 3.0
+    per_object_cooldown_sec: float = 12.0
+    emergency_cooldown_sec: float = 1.5
+    emergency_repeat_sec: float = 6.0
+    emergency_max_m: float = 1.6
+    same_state_repeat_sec: float = 18.0
+    signature_ttl_sec: float = 4.0
+    navigation_cooldown_sec: float = 5.0
+    find_cooldown_sec: float = 4.0
+    walking_mode: str = "indoor"  # "indoor", "outdoor", "quiet"
     approaching_multiplier: float = 1.5
-    default_hazard_weight: float = 1.5
+    default_hazard_weight: float = 0.8
     hazard_weights: Dict[str, float] = Field(
         default_factory=lambda: {
             "car": 4.0,
@@ -136,10 +143,28 @@ class DecisionConfig(BaseModel):
             "chair": 2.0,
             "table": 2.0,
             "dining table": 2.0,
+            "couch": 2.0,
+            "bed": 2.0,
+            "bench": 2.2,
+            "door": 2.2,
             "barricade": 3.2,
-            "bottle": 0.8,
-            "cup": 0.7,
-            "book": 0.5,
+            "fire hydrant": 2.8,
+            "stop sign": 2.5,
+            "traffic light": 2.0,
+            "suitcase": 2.0,
+            "backpack": 1.8,
+            "bag": 1.8,
+            "refrigerator": 2.0,
+            "potted plant": 1.8,
+            "bottle": 0.4,
+            "cup": 0.4,
+            "book": 0.3,
+            "cell phone": 0.3,
+            "laptop": 0.4,
+            "tv": 0.4,
+            "keyboard": 0.3,
+            "mouse": 0.3,
+            "remote": 0.3,
         }
     )
     closeness_weights: Dict[str, float] = Field(
@@ -173,7 +198,7 @@ class AudioConfig(BaseModel):
         default_factory=lambda: ["en-IN", "hi-IN", "bn-IN", "ta-IN"]
     )
     sarvam_model: str = "bulbul:v3"
-    sarvam_speaker: str = "anushka"
+    sarvam_speaker: str = "priya"
     sarvam_output_codec: str = "wav"
     sarvam_pace: float = 1.05
     audio_cache_dir: str = "audio/cache"
@@ -192,6 +217,26 @@ class ServerConfig(BaseModel):
     public_demo_cache_only: bool = False
 
 
+class AssistConfig(BaseModel):
+    enabled: bool = True
+    providers: List[str] = Field(
+        default_factory=lambda: ["gemini", "openrouter", "cloudflare"]
+    )
+    gemini_model: str = "gemini-3.5-flash-lite"
+    openrouter_model: str = "openrouter/free"
+    cloudflare_model: str = "@cf/meta/llama-3.2-11b-vision-instruct"
+    openrouter_enabled: bool = True
+    cloudflare_enabled: bool = False
+    timeout_seconds: float = 12.0
+    max_concurrent: int = 2
+    max_image_bytes: int = 2_097_152
+    max_answer_chars: int = 300
+    max_output_tokens: int = 300
+    daily_cap_global: int = 100
+    daily_cap_per_ip: int = 10
+    use_sarvam_for_answers: bool = False
+
+
 class EchoSightSettings(BaseSettings):
     """Top-level EchoSight configuration."""
 
@@ -201,10 +246,15 @@ class EchoSightSettings(BaseSettings):
         env_file=str(PROJECT_ROOT / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     log_level: str = "INFO"
     sarvam_api_key: Optional[str] = Field(default=None, alias="SARVAM_API_KEY")
+    gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
+    openrouter_api_key: Optional[str] = Field(default=None, alias="OPENROUTER_API_KEY")
+    cloudflare_api_token: Optional[str] = Field(default=None, alias="CLOUDFLARE_API_TOKEN")
+    cloudflare_account_id: Optional[str] = Field(default=None, alias="CLOUDFLARE_ACCOUNT_ID")
 
     camera: CameraConfig = Field(default_factory=CameraConfig)
     detector: DetectorConfig = Field(default_factory=DetectorConfig)
@@ -215,6 +265,7 @@ class EchoSightSettings(BaseSettings):
     ocr: OCRConfig = Field(default_factory=OCRConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
+    assist: AssistConfig = Field(default_factory=AssistConfig)
 
 
 def load_settings(config_path: Optional[Path] = None) -> EchoSightSettings:
@@ -228,10 +279,18 @@ def load_settings(config_path: Optional[Path] = None) -> EchoSightSettings:
             if isinstance(loaded, dict):
                 yaml_data = loaded
 
-    # Allow SARVAM_API_KEY without prefix as well as ECHOSIGHT_SARVAM_API_KEY
+    # Allow provider keys without ECHOSIGHT_ prefix as well as prefixed env overrides
     import os
 
-    if "sarvam_api_key" not in yaml_data and os.environ.get("SARVAM_API_KEY"):
-        yaml_data["sarvam_api_key"] = os.environ["SARVAM_API_KEY"]
+    env_key_map = {
+        "sarvam_api_key": "SARVAM_API_KEY",
+        "gemini_api_key": "GEMINI_API_KEY",
+        "openrouter_api_key": "OPENROUTER_API_KEY",
+        "cloudflare_api_token": "CLOUDFLARE_API_TOKEN",
+        "cloudflare_account_id": "CLOUDFLARE_ACCOUNT_ID",
+    }
+    for field_name, env_name in env_key_map.items():
+        if field_name not in yaml_data and os.environ.get(env_name):
+            yaml_data[field_name] = os.environ[env_name]
 
     return EchoSightSettings(**yaml_data)

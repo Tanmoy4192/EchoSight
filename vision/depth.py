@@ -98,6 +98,7 @@ class DepthEstimator:
         self.use_latency_aware_thresholds = use_latency_aware_thresholds
 
         self._history_by_key: Dict[str, Deque[float]] = {}
+        self._last_bucket_by_track: Dict[int, str] = {}
 
     def _get_history(self, key: str) -> Deque[float]:
         if key not in self._history_by_key:
@@ -107,6 +108,7 @@ class DepthEstimator:
     def reset(self) -> None:
         """Clear all smoothing histories."""
         self._history_by_key.clear()
+        self._last_bucket_by_track.clear()
 
     def estimate_meters(
         self,
@@ -155,17 +157,51 @@ class DepthEstimator:
         distance_m: float,
         approaching: bool = False,
         measured_latency_sec: Optional[float] = None,
+        track_id: Optional[int] = None,
+        hysteresis_m: float = 0.25,
     ) -> str:
-        """Map continuous distance in metres to coarse safety bucket."""
+        """Map continuous distance in metres to coarse safety bucket with optional track hysteresis."""
         vc, near = self.effective_thresholds(
             approaching=approaching,
             measured_latency_sec=measured_latency_sec,
         )
-        if distance_m <= vc:
-            return "very close"
-        if distance_m <= near:
-            return "near"
-        return "far"
+        prev = self._last_bucket_by_track.get(track_id) if track_id is not None else None
+        h = max(0.0, hysteresis_m) if prev is not None else 0.0
+
+        if prev == "very close":
+            if distance_m <= vc + h:
+                bucket = "very close"
+            elif distance_m <= near:
+                bucket = "near"
+            else:
+                bucket = "far"
+        elif prev == "near":
+            if distance_m <= max(0.2, vc - h):
+                bucket = "very close"
+            elif distance_m <= near + h:
+                bucket = "near"
+            else:
+                bucket = "far"
+        elif prev == "far":
+            if distance_m <= vc:
+                bucket = "very close"
+            elif distance_m <= max(vc + 0.1, near - h):
+                bucket = "near"
+            else:
+                bucket = "far"
+        else:
+            if distance_m <= vc:
+                bucket = "very close"
+            elif distance_m <= near:
+                bucket = "near"
+            else:
+                bucket = "far"
+
+        if track_id is not None:
+            if len(self._last_bucket_by_track) > 128:
+                self._last_bucket_by_track.clear()
+            self._last_bucket_by_track[track_id] = bucket
+        return bucket
 
     def estimate(
         self,

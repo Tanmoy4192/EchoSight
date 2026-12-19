@@ -29,7 +29,7 @@ class SarvamTTSService:
         api_key: Optional[str] = None,
         cache_dir: str = "audio/cache",
         model: str = "bulbul:v3",
-        speaker: str = "anushka",
+        speaker: str = "priya",
         output_codec: str = "wav",
         pace: float = 1.05,
         daily_api_cap: int = 250,
@@ -55,6 +55,12 @@ class SarvamTTSService:
         self.api_calls = 0
         self._daily_date = datetime.date.today().isoformat()
         self._daily_calls = 0
+        self.cached_phrases_at_startup = self.count_cached_phrases()
+        logger.info(
+            "SarvamTTS startup cache: %d cached phrase files found in %s.",
+            self.cached_phrases_at_startup,
+            self.cache_dir,
+        )
 
         if self.cache_only:
             logger.info("SarvamTTS running in public cache-only mode (live API disabled).")
@@ -78,6 +84,17 @@ class SarvamTTSService:
     @property
     def has_remote_tts(self) -> bool:
         return self._client is not None and not self.cache_only
+
+    def count_cached_phrases(self) -> int:
+        """Count non-empty cached audio files currently present on disk."""
+        if not self.cache_dir.exists():
+            return 0
+        exts = {".wav", ".mp3", ".opus"}
+        return sum(
+            1
+            for path in self.cache_dir.rglob("*")
+            if path.is_file() and path.suffix.lower() in exts and path.stat().st_size > 0
+        )
 
     @property
     def daily_calls_used(self) -> int:

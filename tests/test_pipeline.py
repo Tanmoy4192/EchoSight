@@ -54,3 +54,37 @@ def test_pipeline_end_to_end_and_find_mode(tmp_path: Path):
     snap = pipe.metrics_snapshot()
     assert snap["frames_processed"] == 2
     assert snap["alerts_spoken"] == 2
+
+
+def test_find_mode_and_navigation_anti_repetition(tmp_path: Path):
+    cfg = EchoSightSettings()
+    cfg.detector.confirmation_frames = 1
+    det_filter = DetectionFilter(confirmation_frames=1)
+    # Two large chairs ahead trigger both hazard and navigation risk >= 4
+    items = [
+        {"label": "chair", "bbox": (160, 40, 320, 340), "confidence": 0.92},
+        {"label": "bottle", "bbox": (30, 140, 80, 260), "confidence": 0.85},
+    ]
+    detector = StubDetector(det_filter, items)
+    tts = SarvamTTSService(api_key=None, cache_dir=str(tmp_path), enable_pyttsx3_fallback=False)
+    pipe = EchoSightPipeline(settings=cfg, detector=detector, tts=tts)
+
+    frame = np.full((360, 480, 3), 128, dtype=np.uint8)
+
+    # Run 20 frames in 5s with find_target="bottle": find alerts must NOT repeat on every frame
+    find_alerts = 0
+    for i in range(20):
+        out = pipe.process_frame(frame, language="en-IN", find_target="bottle", now=10.0 + i * 0.25)
+        if out["alert"] is not None and out["alert"]["type"] == "find":
+            find_alerts += 1
+    assert find_alerts <= 2
+
+    # Reset and verify navigation does NOT interrupt right after a hazard alert
+    pipe_nav = EchoSightPipeline(settings=cfg, detector=detector, tts=tts)
+    first = pipe_nav.process_frame(frame, language="en-IN", now=50.0)
+    assert first["alert"] is not None
+    assert first["alert"]["type"] in {"hazard", "emergency"}
+
+    # 0.2s later (within global cooldown), navigation must stay silent
+    second = pipe_nav.process_frame(frame, language="en-IN", now=50.2)
+    assert second["alert"] is None

@@ -130,3 +130,26 @@ def test_websocket_stream_and_actions(tmp_path: Path):
         ws.send_json({"action": "ocr", "image": data_url, "language": "en-IN"})
         ocr_res = ws.receive_json()
         assert ocr_res["type"] == "ocr_result"
+
+
+def test_websocket_quiet_mode_and_session_isolation(tmp_path: Path):
+    client = _build_test_client(tmp_path)
+    data_url = _make_jpeg_data_url()
+
+    with client.websocket_connect("/ws/stream") as ws1:
+        ws1.send_json({"action": "set_mode", "mode": "quiet"})
+        ack = ws1.receive_json()
+        assert ack["type"] == "ack"
+        assert ack["mode"] == "quiet"
+
+        ws1.send_json({"action": "frame", "image": data_url, "language": "en-IN"})
+        res1 = ws1.receive_json()
+        assert res1["type"] == "frame_result"
+        assert res1["alert"] is None
+
+        # A second WebSocket session has its own independent mode & cooldowns
+        with client.websocket_connect("/ws/stream") as ws2:
+            ws2.send_json({"action": "frame", "image": data_url, "language": "en-IN"})
+            res2 = ws2.receive_json()
+            assert res2["type"] == "frame_result"
+            assert res2["alert"] is not None

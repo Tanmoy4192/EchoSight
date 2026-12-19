@@ -130,6 +130,7 @@ SYSTEM_PHRASES: Dict[str, Dict[str, str]] = {
         "no_obstacles": "Path looks clear.",
         "not_visible": "{label} not visible right now.",
         "found_prefix": "Found",
+        "camera_dark": "Camera looks covered or too dark.",
     },
     "hi-IN": {
         "warning_prefix": "चेतावनी।",
@@ -137,6 +138,7 @@ SYSTEM_PHRASES: Dict[str, Dict[str, str]] = {
         "no_obstacles": "आगे रास्ता साफ है।",
         "not_visible": "{label} अभी दिखाई नहीं दे रहा है।",
         "found_prefix": "मिला",
+        "camera_dark": "कैमरा ढका हुआ या बहुत अंधेरा लग रहा है।",
     },
     "bn-IN": {
         "warning_prefix": "সতর্কতা।",
@@ -144,6 +146,7 @@ SYSTEM_PHRASES: Dict[str, Dict[str, str]] = {
         "no_obstacles": "সামনে পথ পরিষ্কার।",
         "not_visible": "{label} এখন দেখা যাচ্ছে না।",
         "found_prefix": "পাওয়া গেছে",
+        "camera_dark": "ক্যামেরা ঢাকা বা খুব অন্ধকার মনে হচ্ছে।",
     },
     "ta-IN": {
         "warning_prefix": "எச்சரிக்கை.",
@@ -151,6 +154,7 @@ SYSTEM_PHRASES: Dict[str, Dict[str, str]] = {
         "no_obstacles": "முன்னால் பாதை தெளிவாக உள்ளது.",
         "not_visible": "{label} இப்போது தெரியவில்லை.",
         "found_prefix": "கண்டுபிடிக்கப்பட்டது",
+        "camera_dark": "கேமரா மூடப்பட்டிருக்கலாம் அல்லது மிகவும் இருட்டாக உள்ளது.",
     },
 }
 
@@ -205,6 +209,11 @@ def format_no_text(language: str = "en-IN") -> str:
 def format_no_obstacles(language: str = "en-IN") -> str:
     lang = normalize_language(language)
     return SYSTEM_PHRASES[lang]["no_obstacles"]
+
+
+def format_camera_dark(language: str = "en-IN") -> str:
+    lang = normalize_language(language)
+    return SYSTEM_PHRASES[lang]["camera_dark"]
 
 
 def get_common_phrases(language: str = "en-IN") -> List[str]:

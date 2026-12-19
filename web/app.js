@@ -10,6 +10,7 @@
   const describeBtn = document.getElementById("describeBtn");
   const voiceCmdBtn = document.getElementById("voiceCmdBtn");
   const langSelect = document.getElementById("languageSelect");
+  const modeSelect = document.getElementById("modeSelect");
   const findInput = document.getElementById("findInput");
   const findBtn = document.getElementById("findBtn");
   const clearFindBtn = document.getElementById("clearFindBtn");
@@ -26,10 +27,42 @@
   let running = false;
   let inflight = false;
   let activeAudio = null;
+  let isSpeakingAlert = false;
+  let speakingResetTimer = null;
+  let lastSpokenAlert = { text: "", at: 0 };
+  let latestDetections = [];
+  const urgentHazardHandlers = [];
+
+  const LANG_PREF_KEY = "echosight_language_v1";
+  const MODE_PREF_KEY = "echosight_mode_v1";
+
+  try {
+    const savedLang = window.localStorage.getItem(LANG_PREF_KEY);
+    if (savedLang && langSelect && [...langSelect.options].some((o) => o.value === savedLang)) {
+      langSelect.value = savedLang;
+    }
+    const savedMode = window.localStorage.getItem(MODE_PREF_KEY);
+    if (savedMode && modeSelect && [...modeSelect.options].some((o) => o.value === savedMode)) {
+      modeSelect.value = savedMode;
+    }
+  } catch (_) {}
 
   const SEND_INTERVAL_MS = 160; // ~6 fps target
   const CAPTURE_WIDTH = 480;
   const CAPTURE_HEIGHT = 360;
+
+  function markSpeakingState(speaking) {
+    isSpeakingAlert = speaking;
+    if (speakingResetTimer) {
+      clearTimeout(speakingResetTimer);
+      speakingResetTimer = null;
+    }
+    if (speaking) {
+      speakingResetTimer = setTimeout(() => {
+        isSpeakingAlert = false;
+      }, 6500);
+    }
+  }
 
   function unlockAudio() {
     if ("speechSynthesis" in window) {
@@ -41,14 +74,22 @@
   }
 
   function speakTextFallback(text, lang) {
-    if (!("speechSynthesis" in window) || !text) return;
+    if (!("speechSynthesis" in window) || !text) {
+      markSpeakingState(false);
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = lang || "en-IN";
       utter.rate = 1.05;
+      utter.onstart = () => markSpeakingState(true);
+      utter.onend = () => markSpeakingState(false);
+      utter.onerror = () => markSpeakingState(false);
+      markSpeakingState(true);
       window.speechSynthesis.speak(utter);
     } catch (err) {
+      markSpeakingState(false);
       console.warn("SpeechSynthesis error:", err);
     }
   }
@@ -60,10 +101,43 @@
     } catch (_) {}
   }
 
-  function playAlertAudio(alertObj) {
+  function stopCurrentAudio() {
+    markSpeakingState(false);
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
+      } catch (_) {}
+      activeAudio = null;
+    }
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+  }
+
+  function playAlertAudio(alertObj, options = {}) {
     if (!alertObj || !alertObj.text) return;
+    const force = Boolean(options.force);
+    const isEmergency = Boolean(alertObj.emergency);
+    const isPriority = isEmergency || force;
+    const nowMs = Date.now();
+
+    if (!force) {
+      const dupWindowMs = isEmergency ? 3500 : 7000;
+      if (alertObj.text === lastSpokenAlert.text && nowMs - lastSpokenAlert.at < dupWindowMs) {
+        return;
+      }
+      const synthBusy = "speechSynthesis" in window && window.speechSynthesis.speaking;
+      if (!isPriority && (isSpeakingAlert || synthBusy)) {
+        return;
+      }
+    }
+
+    lastSpokenAlert = { text: alertObj.text, at: nowMs };
     alertText.textContent = alertObj.text;
-    triggerHaptics(Boolean(alertObj.emergency));
+    triggerHaptics(isEmergency);
 
     if (alertObj.audio_base64 && alertObj.audio_mime) {
       if (activeAudio) {
@@ -71,6 +145,9 @@
       }
       const src = `data:${alertObj.audio_mime};base64,${alertObj.audio_base64}`;
       activeAudio = new Audio(src);
+      markSpeakingState(true);
+      activeAudio.onended = () => markSpeakingState(false);
+      activeAudio.onerror = () => markSpeakingState(false);
       activeAudio.play().catch(() => {
         speakTextFallback(alertObj.text, alertObj.language);
       });
@@ -120,16 +197,30 @@
 
   function handleServerMessage(msg) {
     if (msg.type === "frame_result") {
+      latestDetections = Array.isArray(msg.detections) ? msg.detections : [];
       drawOverlay(msg.detections, msg.frame_size);
       if (msg.timings) {
         latencyBadge.textContent = `Latency: ${Math.round(msg.timings.total_ms)} ms`;
       }
       fpsBadge.textContent = `FPS: ${msg.fps ? msg.fps.toFixed(1) : "--"}`;
       if (msg.alert) {
-        playAlertAudio(msg.alert);
+        const isEmergency = Boolean(msg.alert.emergency || msg.alert.type === "emergency");
+        if (isEmergency) {
+          for (const cb of urgentHazardHandlers) {
+            try {
+              cb(msg.alert);
+            } catch (_) {}
+          }
+          playAlertAudio(msg.alert);
+        } else if (window.EchoAssist && window.EchoAssist.isActive()) {
+          // Do not interrupt Ask Echo listening/thinking/speaking with routine non-emergency alerts.
+          return;
+        } else {
+          playAlertAudio(msg.alert);
+        }
       }
     } else if (msg.type === "ocr_result" || msg.type === "scene_result") {
-      playAlertAudio(msg);
+      playAlertAudio(msg, { force: true });
     } else if (msg.type === "error") {
       alertText.textContent = msg.message;
     }
@@ -155,6 +246,9 @@
       opened = true;
       statusDot.classList.add("live");
       ws.send(JSON.stringify({ action: "set_language", language: langSelect.value }));
+      if (modeSelect) {
+        ws.send(JSON.stringify({ action: "set_mode", mode: modeSelect.value }));
+      }
       if (sendTimer) clearInterval(sendTimer);
       sendTimer = setInterval(captureAndSendWs, SEND_INTERVAL_MS);
     };
@@ -200,6 +294,7 @@
         image: dataUrl,
         language: langSelect.value,
         find_target: findInput.value.trim() || null,
+        mode: modeSelect ? modeSelect.value : "indoor",
       })
     );
   }
@@ -223,6 +318,7 @@
           const form = new FormData();
           form.append("file", blob, "frame.jpg");
           form.append("language", langSelect.value);
+          if (modeSelect) form.append("mode", modeSelect.value);
           const target = findInput.value.trim();
           if (target) form.append("find_target", target);
 
@@ -296,6 +392,10 @@
 
   function stopCamera() {
     running = false;
+    latestDetections = [];
+    if (window.EchoAssist && window.EchoAssist.isActive()) {
+      window.EchoAssist.interrupt("camera_stopped");
+    }
     if (sendTimer) {
       clearInterval(sendTimer);
       sendTimer = null;
@@ -351,10 +451,30 @@
   });
 
   langSelect.addEventListener("change", () => {
+    try {
+      window.localStorage.setItem(LANG_PREF_KEY, langSelect.value);
+    } catch (_) {}
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ action: "set_language", language: langSelect.value }));
     }
   });
+
+  if (modeSelect) {
+    modeSelect.addEventListener("change", () => {
+      try {
+        window.localStorage.setItem(MODE_PREF_KEY, modeSelect.value);
+      } catch (_) {}
+      if (modeSelect.value === "quiet") {
+        stopCurrentAudio();
+        alertText.textContent = "Walking alerts muted (Quiet mode). Ask Echo is still ready.";
+      } else {
+        alertText.textContent = `Alert mode: ${modeSelect.value}.`;
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "set_mode", mode: modeSelect.value }));
+      }
+    });
+  }
 
   findBtn.addEventListener("click", () => {
     const target = findInput.value.trim();
@@ -406,8 +526,39 @@
           } else if (spoken.includes("english")) {
             langSelect.value = "en-IN";
             langSelect.dispatchEvent(new Event("change"));
-          } else if (spoken.includes("stop") && running) {
-            stopCamera();
+          } else if (spoken.includes("quiet") || spoken.includes("mute")) {
+            if (modeSelect) {
+              modeSelect.value = "quiet";
+              modeSelect.dispatchEvent(new Event("change"));
+            }
+          } else if (spoken.includes("outdoor")) {
+            if (modeSelect) {
+              modeSelect.value = "outdoor";
+              modeSelect.dispatchEvent(new Event("change"));
+            }
+          } else if (spoken.includes("indoor") || spoken.includes("resume")) {
+            if (modeSelect) {
+              modeSelect.value = "indoor";
+              modeSelect.dispatchEvent(new Event("change"));
+            }
+          } else if (
+            spoken.includes("ruko") ||
+            spoken.includes("band karo") ||
+            spoken.includes("रुको") ||
+            spoken.includes("बंद करो")
+          ) {
+            if (window.EchoAssist && window.EchoAssist.isActive()) {
+              window.EchoAssist.interrupt("voice_stop");
+            }
+          } else if (spoken.includes("ask echo") || spoken === "echo") {
+            const askBtn = document.getElementById("askEchoBtn");
+            if (askBtn) askBtn.click();
+          } else if (spoken.includes("stop")) {
+            if (window.EchoAssist && window.EchoAssist.isActive()) {
+              window.EchoAssist.interrupt("voice_stop");
+            } else if (running) {
+              stopCamera();
+            }
           } else if (spoken.includes("start") && !running) {
             startCamera();
           }
@@ -422,6 +573,15 @@
       });
     }
   }
+
+  window.EchoApp = {
+    getLatestDetections: () => latestDetections.slice(),
+    isCameraRunning: () => running,
+    stopCurrentAudio,
+    onUrgentHazard: (cb) => {
+      if (typeof cb === "function") urgentHazardHandlers.push(cb);
+    },
+  };
 
   window.addEventListener("beforeunload", () => {
     if (running) stopCamera();

@@ -37,14 +37,21 @@ depth:
 
 tracker:
   iou_threshold: 0.25
-  max_misses: 4
+  max_misses: 8
   history_length: 6
   approaching_growth_threshold: 1.12
 
 decision:
-  global_cooldown_sec: 2.0
-  per_object_cooldown_sec: 8.0
-  emergency_cooldown_sec: 1.2
+  global_cooldown_sec: 3.0
+  per_object_cooldown_sec: 12.0
+  emergency_cooldown_sec: 1.5
+  emergency_repeat_sec: 6.0
+  emergency_max_m: 1.6
+  same_state_repeat_sec: 18.0
+  signature_ttl_sec: 4.0
+  navigation_cooldown_sec: 5.0
+  find_cooldown_sec: 4.0
+  walking_mode: indoor
   approaching_multiplier: 1.5
 
 ocr:
@@ -61,7 +68,7 @@ audio:
     - bn-IN
     - ta-IN
   sarvam_model: bulbul:v3
-  sarvam_speaker: anushka
+  sarvam_speaker: priya
   sarvam_output_codec: wav
   sarvam_pace: 1.05
   audio_cache_dir: audio/cache
@@ -77,3 +84,23 @@ server:
   max_upload_bytes: 2097152
   rate_limit_requests_per_min: 60
   public_demo_cache_only: false
+
+assist:
+  enabled: true
+  providers:
+    - gemini
+    - openrouter
+    - cloudflare
+  gemini_model: gemini-3.5-flash-lite
+  openrouter_model: openrouter/free
+  cloudflare_model: "@cf/meta/llama-3.2-11b-vision-instruct"
+  openrouter_enabled: true
+  cloudflare_enabled: false
+  timeout_seconds: 12.0
+  max_concurrent: 2
+  max_image_bytes: 2097152
+  max_answer_chars: 300
+  max_output_tokens: 300
+  daily_cap_global: 100
+  daily_cap_per_ip: 10
+  use_sarvam_for_answers: false

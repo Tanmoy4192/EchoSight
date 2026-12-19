@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>EchoSight v2 — Assistive Vision Assistant</title>
+  <title>EchoSight v3 — Assistive Vision &amp; Voice Assistant</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="dot" id="statusDot" aria-hidden="true"></span>
-      <h1>EchoSight <small>v2</small></h1>
+      <h1>EchoSight <small>v3</small></h1>
     </div>
     <nav class="top-actions">
       <a class="pill-link" href="/metrics">Metrics</a>
@@ -42,6 +42,44 @@
         Start Camera
       </button>
 
+      <section class="assist-card" aria-label="Echo Voice Assistant">
+        <div class="btn-row">
+          <button
+            id="askEchoBtn"
+            class="btn btn-accent btn-xl"
+            type="button"
+            aria-label="Ask Echo a question about what the camera sees"
+          >
+            Ask Echo
+          </button>
+          <button
+            id="stopAssistBtn"
+            class="btn btn-danger btn-xl"
+            type="button"
+            hidden
+            disabled
+            aria-label="Stop Echo assistant"
+          >
+            Stop Echo
+          </button>
+        </div>
+        <div class="assist-status-wrap" aria-live="polite">
+          <span class="alert-label">Echo Assistant</span>
+          <p id="assistStatus" class="assist-status">Tap Ask Echo after starting the camera.</p>
+          <p id="assistAnswerText" class="assist-answer"></p>
+        </div>
+        <form id="assistTextFallbackForm" class="find-row" hidden>
+          <input
+            id="assistTextInput"
+            type="text"
+            placeholder="Type a question for Echo..."
+            aria-label="Type a question for Echo"
+            autocomplete="off"
+          />
+          <button class="btn btn-secondary" type="submit">Send</button>
+        </form>
+      </section>
+
       <div class="btn-row">
         <button id="ocrBtn" class="btn btn-accent btn-lg" type="button" disabled aria-label="Read printed text using OCR">
           Read Text (OCR)
@@ -65,6 +103,15 @@
         </select>
       </div>
 
+      <div class="field-group">
+        <label for="modeSelect">Alert Mode</label>
+        <select id="modeSelect" aria-label="Alert Mode">
+          <option value="indoor">Indoor (Obstacles + People)</option>
+          <option value="outdoor">Outdoor (Traffic, Poles, People)</option>
+          <option value="quiet">Quiet (Mute Walking Alerts)</option>
+        </select>
+      </div>
+
       <div class="field-group find-group">
         <label for="findInput">Find Object (optional)</label>
         <div class="find-row">
@@ -76,7 +123,31 @@
     </section>
   </main>
 
+  <div id="consentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="consentTitle" hidden>
+    <div class="modal-card">
+      <h2 id="consentTitle">Echo Assistant Privacy Notice</h2>
+      <p>
+        When you tap <strong>Ask Echo</strong>, one still photo from your camera and your spoken question are sent to a
+        third-party AI provider (such as Google Gemini or a free fallback provider) to answer your question.
+      </p>
+      <p>
+        Free AI tiers may use submitted prompts and photos to improve their products. EchoSight does not save camera
+        frames to disk or logs.
+      </p>
+      <p>
+        Echo is an assistive aid only and never replaces a white cane, guide dog, or caregiver.
+      </p>
+      <div class="btn-row">
+        <button id="consentAcceptBtn" class="btn btn-primary btn-lg" type="button">I Understand &amp; Agree</button>
+        <button id="consentDeclineBtn" class="btn btn-ghost btn-lg" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <canvas id="captureCanvas" hidden></canvas>
+  <script src="/static/capture.js"></script>
+  <script src="/static/speech.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/assist.js"></script>
 </body>
 </html>

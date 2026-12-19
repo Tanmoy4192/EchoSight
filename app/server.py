@@ -14,10 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.websockets import WebSocketState
 
+from app.assist import AssistService, _RATE_MESSAGES, friendly_message
 from app.config import PROJECT_ROOT, EchoSightSettings, load_settings
 from app.logging_config import get_logger, setup_logging
 from app.pipeline import EchoSightPipeline
 from audio.messages import SUPPORTED_LANGUAGES, normalize_language
+from vision.decision import normalize_walking_mode
 from vision.depth import DEFAULT_KNOWN_HEIGHTS_M, calibrate_focal_length
 
 logger = get_logger("app.server")
@@ -67,12 +69,13 @@ def _decode_data_url_or_b64(payload: str) -> bytes:
 def create_app(
     settings: Optional[EchoSightSettings] = None,
     pipeline: Optional[EchoSightPipeline] = None,
+    assist_service: Optional[AssistService] = None,
 ) -> FastAPI:
     """Create and configure the EchoSight FastAPI application."""
     cfg = settings or load_settings()
     setup_logging(cfg.log_level)
 
-    state_holder: Dict[str, Optional[EchoSightPipeline]] = {"pipeline": pipeline}
+    state_holder: Dict[str, Any] = {"pipeline": pipeline, "assist": assist_service}
     http_limiter = SlidingWindowRateLimiter(cfg.server.rate_limit_requests_per_min)
     frame_limiter = SlidingWindowRateLimiter(max(120, cfg.server.max_fps * 60))
     ws_conn_limiter = SlidingWindowRateLimiter(max(10, cfg.server.rate_limit_requests_per_min // 2))
@@ -81,6 +84,14 @@ def create_app(
         if state_holder["pipeline"] is None:
             state_holder["pipeline"] = EchoSightPipeline(settings=cfg)
         return state_holder["pipeline"]
+
+    def get_assist_service() -> AssistService:
+        if state_holder["assist"] is None:
+            state_holder["assist"] = AssistService(
+                settings=cfg,
+                tts_service=get_pipeline().tts,
+            )
+        return state_holder["assist"]
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -108,6 +119,7 @@ def create_app(
     @app.get("/api/health")
     async def health() -> JSONResponse:
         pipe = get_pipeline()
+        assist = get_assist_service()
         return JSONResponse(
             {
                 "status": "ok",
@@ -118,6 +130,8 @@ def create_app(
                 "daily_tts_calls_used": pipe.tts.daily_calls_used,
                 "daily_tts_cap": pipe.tts.daily_api_cap,
                 "ocr_available": pipe.ocr_reader.is_available,
+                "assist_enabled": cfg.assist.enabled,
+                "assist_providers": [p.name for p in assist.providers],
             }
         )
 
@@ -138,7 +152,9 @@ def create_app(
         if not http_limiter.allow(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Rate limit exceeded")
         pipe = get_pipeline()
-        return JSONResponse(pipe.metrics_snapshot())
+        snapshot = pipe.metrics_snapshot()
+        snapshot["assist"] = get_assist_service().metrics_snapshot()
+        return JSONResponse(snapshot)
 
     @app.post("/api/calibrate")
     async def calibrate_endpoint(request: Request, body: CalibrationRequest) -> JSONResponse:
@@ -157,8 +173,11 @@ def create_app(
             }
         )
 
-    async def _read_bounded_upload(file: UploadFile) -> bytes:
-        max_bytes = cfg.server.max_upload_bytes
+    async def _read_bounded_upload(
+        file: UploadFile,
+        max_bytes: Optional[int] = None,
+    ) -> bytes:
+        limit = cfg.server.max_upload_bytes if max_bytes is None else max_bytes
         chunks = []
         total = 0
         while True:
@@ -166,10 +185,10 @@ def create_app(
             if not chunk:
                 break
             total += len(chunk)
-            if total > max_bytes:
+            if total > limit:
                 raise HTTPException(
                     status_code=413,
-                    detail=f"Upload exceeds limit of {max_bytes} bytes",
+                    detail=f"Upload exceeds limit of {limit} bytes",
                 )
             chunks.append(chunk)
         return b"".join(chunks)
@@ -180,6 +199,7 @@ def create_app(
         file: UploadFile = File(...),
         language: str = Form("en-IN"),
         find_target: Optional[str] = Form(None),
+        mode: Optional[str] = Form(None),
     ) -> JSONResponse:
         if not frame_limiter.allow(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Frame rate limit exceeded")
@@ -196,6 +216,8 @@ def create_app(
             language,
             find_target or None,
             decode_ms,
+            None,
+            mode,
         )
         return JSONResponse(result)
 
@@ -231,6 +253,45 @@ def create_app(
         result = await asyncio.to_thread(pipe.describe_scene, frame, language)
         return JSONResponse(result)
 
+    @app.post("/api/assist")
+    async def assist_endpoint(
+        request: Request,
+        image: UploadFile = File(...),
+        question: str = Form(...),
+        language: str = Form("en-IN"),
+        question_id: str = Form("q-0"),
+        detections: Optional[str] = Form(None),
+    ) -> JSONResponse:
+        client_ip = _client_ip(request)
+        if not http_limiter.allow(client_ip):
+            msg = friendly_message(_RATE_MESSAGES, language)
+            return JSONResponse(
+                {"error": "rate_limit_exceeded", "detail": msg, "message": msg, "question_id": question_id},
+                status_code=429,
+            )
+
+        t_up0 = time.perf_counter()
+        image_bytes = await _read_bounded_upload(image, max_bytes=cfg.assist.max_image_bytes)
+        upload_ms = (time.perf_counter() - t_up0) * 1000.0
+
+        pipe = get_pipeline()
+        fps_now = pipe.metrics.snapshot().get("fps", 0.0)
+        assist = get_assist_service()
+        result = await assist.handle_assist(
+            image_bytes=image_bytes,
+            content_type=image.content_type,
+            question=question,
+            language=language,
+            question_id=question_id,
+            detections_raw=detections,
+            client_ip=client_ip,
+            upload_ms=upload_ms,
+            fps_snapshot=fps_now,
+            is_disconnected=request.is_disconnected,
+        )
+        status_code = result.pop("_status_code", 200)
+        return JSONResponse(result, status_code=status_code)
+
     @app.websocket("/ws/stream")
     async def websocket_stream(websocket: WebSocket) -> None:
         client_ip = _client_ip(websocket)
@@ -239,7 +300,7 @@ def create_app(
             return
 
         await websocket.accept()
-        pipe = get_pipeline()
+        pipe = get_pipeline().clone_for_session()
         logger.info("WebSocket client connected (%s).", client_ip)
 
         latest_queue: asyncio.Queue = asyncio.Queue(maxsize=1)
@@ -247,6 +308,7 @@ def create_app(
         session_state: Dict[str, Any] = {
             "language": cfg.audio.default_language,
             "find_target": None,
+            "mode": cfg.decision.walking_mode,
             "latest_frame": None,
         }
 
@@ -265,7 +327,7 @@ def create_app(
                 item = await latest_queue.get()
                 if item is None or closed_event.is_set():
                     break
-                frame_bytes, lang, find_target = item
+                frame_bytes, lang, find_target, mode = item
                 t_dec0 = time.perf_counter()
                 frame = pipe.decode_jpeg(frame_bytes)
                 decode_ms = (time.perf_counter() - t_dec0) * 1000.0
@@ -278,6 +340,8 @@ def create_app(
                     lang,
                     find_target,
                     decode_ms,
+                    None,
+                    mode,
                 )
                 if not await safe_send_json(result):
                     break
@@ -304,10 +368,17 @@ def create_app(
                         session_state["language"] = normalize_language(payload["language"])
                     if "find_target" in payload:
                         session_state["find_target"] = payload["find_target"] or None
+                    if "mode" in payload:
+                        session_state["mode"] = normalize_walking_mode(payload["mode"])
 
                     if action == "set_language":
                         await safe_send_json(
                             {"type": "ack", "language": session_state["language"]}
+                        )
+                        continue
+                    if action == "set_mode":
+                        await safe_send_json(
+                            {"type": "ack", "mode": session_state["mode"]}
                         )
                         continue
                     if action == "find":
@@ -359,7 +430,12 @@ def create_app(
                         except asyncio.QueueEmpty:
                             pass
                     await latest_queue.put(
-                        (frame_bytes, session_state["language"], session_state["find_target"])
+                        (
+                            frame_bytes,
+                            session_state["language"],
+                            session_state["find_target"],
+                            session_state["mode"],
+                        )
                     )
 
         except WebSocketDisconnect:

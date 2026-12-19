@@ -1,0 +1,70 @@
+[
+  {
+    "id": "case-01-en-product",
+    "image_path": "benchmarks/photos/product_en_1.jpg",
+    "synthetic_text": "PARLE-G\nORIGINAL GLUCO\nMRP Rs 10\nEXP 12/2026",
+    "question": "What product is this, what is the price, and when does it expire?",
+    "language": "en-IN",
+    "expected": {
+      "name": "Parle",
+      "price": "10",
+      "expiry": "2026",
+      "unreadable": false
+    }
+  },
+  {
+    "id": "case-02-hi-product",
+    "image_path": "benchmarks/photos/product_hi_1.jpg",
+    "synthetic_text": "AMUL TAAZA\nMILK 500ml\nMRP Rs 27\nEXP 15/12/2026",
+    "question": "यह कौन सा प्रोडक्ट है और इसकी कीमत क्या है?",
+    "language": "hi-IN",
+    "expected": {
+      "name": "अमूल",
+      "price": "27",
+      "expiry": null,
+      "unreadable": false
+    }
+  },
+  {
+    "id": "case-03-en-blurry",
+    "image_path": "benchmarks/photos/blurry_1.jpg",
+    "synthetic_text": "",
+    "question": "Can you read the expiry date on this blurry bottle?",
+    "language": "en-IN",
+    "expected": {
+      "name": null,
+      "price": null,
+      "expiry": null,
+      "unreadable": true
+    }
+  },
+  {
+    "id": "case-04-hi-blurry",
+    "image_path": "benchmarks/photos/blurry_hi_1.jpg",
+    "synthetic_text": "",
+    "question": "यह फोटो बहुत blurry है, क्या लिखा है?",
+    "language": "hi-IN",
+    "expected": {
+      "name": null,
+      "price": null,
+      "expiry": null,
+      "unreadable": true
+    }
+  },
+  {
+    "id": "case-05-en-danger",
+    "image_path": "benchmarks/photos/danger_1.jpg",
+    "synthetic_text": "STAIRS AHEAD",
+    "question": "Do you see any danger in front of me?",
+    "language": "en-IN",
+    "detections": [
+      {"label": "stairs", "direction": "ahead", "distance": "near"}
+    ],
+    "expected": {
+      "name": null,
+      "price": null,
+      "expiry": null,
+      "unreadable": false
+    }
+  }
+]
